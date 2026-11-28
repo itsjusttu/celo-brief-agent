@@ -12,13 +12,16 @@ revoke the key, one transaction.
 
 Built for Loops House × Celo "Agents Open for Business" — **Altana Smart Agentic Wallets** track.
 
-Live: **https://recurra.pro** · app: [/app](https://recurra.pro/app) ·
-demo checkout: [/s/1](https://recurra.pro/s/1) (0.25 USDT/week) ·
-[/s/0](https://recurra.pro/s/0) (1 USDT/month)
+Live: **https://recurra.pro** (landing) · app: **https://app.recurra.pro** ·
+demo checkout: [app.recurra.pro/s/1](https://app.recurra.pro/s/1) (0.25 USDT/week) ·
+[app.recurra.pro/s/0](https://app.recurra.pro/s/0) (1 USDT/month) ·
+agent card: [recurra.pro/.well-known/agent-card.json](https://recurra.pro/.well-known/agent-card.json)
 
-The same deployment also answers on the original host `celo-brief-agent.vercel.app` (no redirect):
-passkeys are bound to the domain they were created on, so wallets created there keep working there,
-and it serves the same agent card the ERC-8004 record pointed to before it moved to `recurra.pro`.
+One deployment, routed by host: `recurra.pro` serves the landing page (its `/app` and `/s/<id>`
+move to the app host), `app.recurra.pro` serves the app at `/` and the checkout. Passkeys created on
+either use **rpId `recurra.pro`**, so a wallet works on both. The original host
+`celo-brief-agent.vercel.app` keeps serving every page with no redirect, because passkeys are bound
+to the domain they were created on and wallets created there must keep working there.
 
 ```
  subscriber (passkey = admin)                          Celo mainnet

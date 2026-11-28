@@ -1,6 +1,6 @@
 // Server-rendered pages. Text is rendered in English from the shared dictionary and switched to
 // Vietnamese in the browser (data-i18n). The app and checkout bodies are filled by /app.js.
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { cfg } from "../lib/config.js";
 import { CSS } from "./theme.js";
 import { t, type Key } from "./i18n.js";
@@ -10,8 +10,12 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "
 const T = (tag: string, key: Key, attrs = "") => `<${tag} data-i18n="${key}"${attrs ? " " + attrs : ""}>${esc(t("en", key))}</${tag}>`;
 
 export type PageCfg = {
-  /** Canonical public origin (https://recurra.pro). Links people share use it, whatever host served the page. */
+  /** Canonical public origin of the landing page (https://recurra.pro). */
   publicUrl: string;
+  /** Origin of the app and checkout (https://app.recurra.pro). Shared links use it, whatever host served the page. */
+  appUrl: string;
+  /** WebAuthn rpId for passkeys on the recurra.pro hosts ("" = the browser's default, the page hostname). */
+  passkeyRpId: string;
   appCodes: string[];
   usdt: string;
   billing: string;
@@ -21,10 +25,10 @@ export type PageCfg = {
 };
 
 function pageCfg(): PageCfg {
-  return { publicUrl: cfg.publicUrl(), appCodes: cfg.appCodes(), usdt: cfg.usdt, billing: cfg.billing, rpc: cfg.rpc, agentId: cfg.agentId, botUsername: cfg.telegram.botUsername };
+  return { publicUrl: cfg.publicUrl(), appUrl: cfg.appUrl(), passkeyRpId: cfg.passkeyRpId(), appCodes: cfg.appCodes(), usdt: cfg.usdt, billing: cfg.billing, rpc: cfg.rpc, agentId: cfg.agentId, botUsername: cfg.telegram.botUsername };
 }
 
-function shell(page: string, title: string, body: string, path = "/", extraHead = ""): string {
+function shell(page: string, title: string, body: string, canonical: string, extraHead = ""): string {
   const json = JSON.stringify(pageCfg()).replace(/</g, "\\u003c");
   return `<!doctype html>
 <html lang="en">
@@ -35,7 +39,7 @@ function shell(page: string, title: string, body: string, path = "/", extraHead 
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(t("en", "hero.sub"))}">
 <link rel="icon" href="/logo.png">
-<link rel="canonical" href="${esc(cfg.publicUrl() + path)}">
+<link rel="canonical" href="${esc(canonical)}">
 ${extraHead}
 <style>${CSS}</style>
 </head>
@@ -47,12 +51,15 @@ ${body}
 </html>`;
 }
 
+/** Where "Launch app" and checkout links go: the app host when there is one. */
+const appHref = (path: string) => `${cfg.appUrl()}${path}`;
+
 const topBar = (cta: boolean) => `
 <header class="top"><div class="wrap">
-  <a class="brand" href="/"><img src="/logo.png" alt="" width="32" height="32">Recurra</a>
+  <a class="brand" href="${esc(cfg.publicUrl())}/"><img src="/logo.png" alt="" width="32" height="32">Recurra</a>
   <span class="sp"></span>
   <button class="lang" id="lang" type="button" aria-label="Language">VI</button>
-  ${cta ? T("a", "nav.launch", 'class="btn sm" href="/app"') : ""}
+  ${cta ? T("a", "nav.launch", `class="btn sm" href="${esc(appHref("/"))}"`) : ""}
 </div></header>`;
 
 const AGENT_TX = "0x450f8927e568ec8c3fba194403351e626f465c2b869cf9c6b228841e937fdacf";
@@ -66,8 +73,8 @@ ${topBar(true)}
     <h1 data-i18n="hero.title">${esc(t("en", "hero.title"))}</h1>
     ${T("p", "hero.sub")}
     <div class="row">
-      <a class="btn" href="/app" data-i18n="nav.launch">${esc(t("en", "nav.launch"))}</a>
-      <a class="btn ghost" href="/s/1" data-i18n="hero.demo">${esc(t("en", "hero.demo"))}</a>
+      <a class="btn" href="${esc(appHref("/"))}" data-i18n="nav.launch">${esc(t("en", "nav.launch"))}</a>
+      <a class="btn ghost" href="${esc(appHref("/s/1"))}" data-i18n="hero.demo">${esc(t("en", "hero.demo"))}</a>
     </div>
   </section>
 
@@ -93,17 +100,17 @@ ${topBar(true)}
   <section class="block proof">
     ${T("h2", "proof.title")}
     <div class="card"><dl>
-      ${T("dt", "proof.agent")}<dd>#${esc(cfg.agentId || "10173")} · <a href="https://celoscan.io/tx/${AGENT_TX}" target="_blank" rel="noopener">registration tx</a> · <a href="/.well-known/agent-card.json">agent card</a></dd>
+      ${T("dt", "proof.agent")}<dd>#${esc(cfg.agentId || "10173")} · <a href="https://celoscan.io/tx/${AGENT_TX}" target="_blank" rel="noopener">registration tx</a> · <a href="${esc(cfg.publicUrl())}/.well-known/agent-card.json">agent card</a></dd>
       ${T("dt", "proof.contract")}<dd><a class="mono" href="${scan(cfg.billing)}" target="_blank" rel="noopener">${esc(cfg.billing)}</a> · <a href="https://repo.sourcify.dev/42220/${esc(cfg.billing)}" target="_blank" rel="noopener" data-i18n="proof.verified">${esc(t("en", "proof.verified"))}</a></dd>
       ${T("dt", "proof.tag")}<dd><code>${esc(cfg.appCodes().join(","))}</code></dd>
-      ${T("dt", "proof.plans")}<dd><a href="/s/0">0xTu Alpha — 1 USDT / month</a><br><a href="/s/1">0xTu Alpha Weekly — 0.25 USDT / week</a></dd>
+      ${T("dt", "proof.plans")}<dd><a href="${esc(appHref("/s/0"))}">0xTu Alpha — 1 USDT / month</a><br><a href="${esc(appHref("/s/1"))}">0xTu Alpha Weekly — 0.25 USDT / week</a></dd>
     </dl></div>
   </section>
 </main>
 <footer><div class="wrap row" style="justify-content:space-between">
   <span>Recurra · Celo · Altana</span>
   <span><span data-i18n="foot.contact">${esc(t("en", "foot.contact"))}</span>: <a href="https://x.com/itsjusttu_" target="_blank" rel="noopener">X @itsjusttu_</a> · <a href="https://t.me/itsjusttu" target="_blank" rel="noopener">Telegram @itsjusttu</a> · <a href="https://github.com/itsjusttu/celo-brief-agent" target="_blank" rel="noopener" data-i18n="foot.source">${esc(t("en", "foot.source"))}</a></span>
-</div></footer>`);
+</div></footer>`, `${cfg.publicUrl()}/`);
 }
 
 function appPage(): string {
@@ -117,22 +124,40 @@ ${topBar(false)}
   </nav>
   <main id="view" aria-live="polite"><p class="muted" data-i18n="common.loading">${esc(t("en", "common.loading"))}</p></main>
 </div>
-</div>`, "/app");
+</div>`, appHref("/"));
 }
 
 function checkoutPage(planId: number): string {
   return shell("checkout", "Recurra — Subscribe", `
 ${topBar(false)}
-<main class="co" id="view" data-plan="${planId}"><p class="muted" data-i18n="common.loading">${esc(t("en", "common.loading"))}</p></main>`, `/s/${planId}`);
+<main class="co" id="view" data-plan="${planId}"><p class="muted" data-i18n="common.loading">${esc(t("en", "common.loading"))}</p></main>`, appHref(`/s/${planId}`));
+}
+
+/**
+ * Which site a request is for, from its host:
+ *   "landing" — PUBLIC_URL's host (and its www.): the landing page; app paths move to the app host
+ *   "app"     — APP_URL's host: the app at "/", checkout at /s/:id
+ *   "any"     — anything else (the original *.vercel.app host, local dev): every page, as before,
+ *               so passkeys created there keep working there
+ */
+function site(c: Context): "landing" | "app" | "any" {
+  const pub = new URL(cfg.publicUrl()).host.toLowerCase();
+  const app = new URL(cfg.appUrl()).host.toLowerCase();
+  if (pub === app) return "any";
+  const host = (c.req.header("x-forwarded-host") ?? c.req.header("host") ?? "").toLowerCase();
+  if (host === app) return "app";
+  if (host === pub || host === `www.${pub}`) return "landing";
+  return "any";
 }
 
 export function createPagesApp() {
   const app = new Hono();
-  app.get("/", (c) => c.html(landing()));
-  app.get("/app", (c) => c.html(appPage()));
+  app.get("/", (c) => c.html(site(c) === "app" ? appPage() : landing()));
+  app.get("/app", (c) => (site(c) === "landing" ? c.redirect(appHref("/"), 308) : c.html(appPage())));
   app.get("/s/:planId", (c) => {
     const id = Number(c.req.param("planId"));
     if (!Number.isInteger(id) || id < 0) return c.notFound();
+    if (site(c) === "landing") return c.redirect(appHref(`/s/${id}`), 308);
     return c.html(checkoutPage(id));
   });
   return app;

@@ -38,6 +38,25 @@ export const cfg = {
     if (!url) throw new Error("PUBLIC_URL missing");
     return url.replace(/\/+$/, "");
   },
+  /**
+   * Public origin of the app and checkout (https://app.recurra.pro). Falls back to publicUrl()
+   * when the app and the landing page share one host (local dev, tests).
+   */
+  appUrl(): string {
+    const v = opt("APP_URL");
+    return v ? v.replace(/\/+$/, "") : this.publicUrl();
+  },
+  /**
+   * WebAuthn rpId for passkeys created on the recurra.pro hosts: the registrable parent of every
+   * Recurra host, so a passkey made on recurra.pro also works on app.recurra.pro. PASSKEY_RP_ID
+   * overrides it; empty = let the browser use the page's hostname.
+   */
+  passkeyRpId(): string {
+    const v = process.env.PASSKEY_RP_ID;
+    if (v !== undefined) return v;
+    const host = new URL(this.publicUrl()).hostname;
+    return host === "localhost" || /^\d+\.\d+\.\d+\.\d+$/.test(host) ? "" : host.replace(/^www\./, "");
+  },
   /** Vercel sends it as "Authorization: Bearer <CRON_SECRET>" on cron calls. */
   cronSecret: opt("CRON_SECRET"),
   telegram: {

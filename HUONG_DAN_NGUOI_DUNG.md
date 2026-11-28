@@ -15,7 +15,7 @@ bạn cần** trước khi bạn ký. Mỗi gói đăng ký thêm sau này chỉ
 
 ## Các bước
 
-1. Mở link thanh toán của gói, ví dụ gói demo: https://recurra.pro/s/1
+1. Mở link thanh toán của gói, ví dụ gói demo: https://app.recurra.pro/s/1
 2. Bấm **Create wallet** và lưu passkey (Face ID / vân tay). Ví là của bạn, không ai khác giữ khóa.
    Đã có ví thì bấm **I already have one**.
 3. Copy địa chỉ ví và nạp CELO, USDT như bảng trên. Bấm ↻ cho tới khi trang báo đủ.
@@ -29,7 +29,7 @@ Kỳ thu theo lịch UTC: gói tuần thu vào thứ Hai, gói tháng thu vào n
 **Bắt đầu ngay** (trả kỳ hiện tại luôn) hoặc **Bắt đầu từ kỳ sau** (chưa thu gì, lần thu đầu vào đầu kỳ sau).
 Nếu kỳ hiện tại sắp hết, trang tự chọn "từ kỳ sau" để bạn không bị thu 2 lần trong vài giờ.
 
-**Muốn hủy?** Mở https://recurra.pro/app#subscriptions và bấm **Cancel (revoke key)**.
+**Muốn hủy?** Mở https://app.recurra.pro/#subscriptions và bấm **Cancel (revoke key)**.
 (Passkey gắn với tên miền nơi bạn tạo ví. Nếu bạn tạo ví ở celo-brief-agent.vercel.app trước đây, hãy
 mở https://celo-brief-agent.vercel.app/app#subscriptions để quản lý ví đó.)
 Một giao dịch, có hiệu lực ngay; sau đó không ai thu được gói đó nữa.

@@ -43,7 +43,7 @@ const upstash = http.createServer((req, res) => {
 await new Promise<void>((r) => upstash.listen(8079, r));
 Object.assign(process.env, {
   UPSTASH_REDIS_REST_URL: "http://localhost:8079", UPSTASH_REDIS_REST_TOKEN: "t",
-  PUBLIC_URL: "http://localhost:8078", CRON_SECRET: "test-cron-secret-1234567890",
+  PUBLIC_URL: "http://localhost:8078", APP_URL: "http://app.localhost:8078", CRON_SECRET: "test-cron-secret-1234567890",
   TELEGRAM_WEBHOOK_SECRET: "tg-secret-abcdefghijkl", TELEGRAM_BOT_TOKEN: "", TELEGRAM_BOT_USERNAME: "recurra_bot",
   SESSION_ENC_KEY: "11".repeat(32), CELO_ASSIGNED_CODE: "celo_9eb672380885", AGENT_ID: "10173", GRACE_DAYS: "3",
 });
@@ -256,12 +256,27 @@ check("link code is one-time", (await store.consumeLinkCode(code)) === null);
 const home = await (await app.request("/")).text();
 check("landing renders", home.includes("Recurra") && home.includes('data-page="landing"') && home.includes("10173"));
 check("app shell renders", (await (await app.request("/app")).text()).includes('data-page="app"'));
-check("canonical link uses PUBLIC_URL, whatever host served the page", home.includes('rel="canonical" href="http://localhost:8078/"') && (await (await app.request("/s/1")).text()).includes('href="http://localhost:8078/s/1"'));
-check("page config carries the canonical origin for shared links", home.includes('"publicUrl":"http://localhost:8078"'));
+check("canonical: landing on PUBLIC_URL, checkout on APP_URL", home.includes('rel="canonical" href="http://localhost:8078/"') && (await (await app.request("/s/1")).text()).includes('rel="canonical" href="http://app.localhost:8078/s/1"'));
+check("page config carries both origins", home.includes('"publicUrl":"http://localhost:8078"') && home.includes('"appUrl":"http://app.localhost:8078"'));
+check("landing links Launch app + demo plans to the app host", home.includes('href="http://app.localhost:8078/"') && home.includes('href="http://app.localhost:8078/s/1"'));
+// host routing
+const onHost = (path: string, host: string) => app.request(path, { headers: { host } });
+const lHome = await onHost("/", "localhost:8078");
+check("landing host: / is the landing page", (await lHome.text()).includes('data-page="landing"'));
+const lCo = await onHost("/s/1", "localhost:8078");
+check("landing host: /s/1 -> 308 to the app host", lCo.status === 308 && lCo.headers.get("location") === "http://app.localhost:8078/s/1");
+const lApp = await onHost("/app", "www.localhost:8078");
+check("landing host (www): /app -> 308 to the app host", lApp.status === 308 && lApp.headers.get("location") === "http://app.localhost:8078/");
+check("app host: / is the app", (await (await onHost("/", "app.localhost:8078")).text()).includes('data-page="app"'));
+check("app host: /s/1 is the checkout", (await (await onHost("/s/1", "app.localhost:8078")).text()).includes('data-plan="1"'));
+const legacy = (await (await onHost("/", "celo-brief-agent.vercel.app")).text()).includes('data-page="landing"') && (await onHost("/s/1", "celo-brief-agent.vercel.app")).status === 200 && (await onHost("/app", "celo-brief-agent.vercel.app")).status === 200;
+check("other hosts (old vercel.app): every page served, no redirect", legacy);
+check("API answers on every host", (await onHost("/api/plans", "localhost:8078")).status === 200 && (await onHost("/api/plans", "app.localhost:8078")).status === 200);
+check("passkey rpId: none for localhost (browser default)", home.includes('"passkeyRpId":""'));
 check("checkout renders", (await (await app.request("/s/1")).text()).includes('data-plan="1"'));
 check("checkout bad id -> 404", (await app.request("/s/x")).status === 404);
 const card = (await (await app.request("/.well-known/agent-card.json")).json()) as any;
-check("agent card: Recurra + agentId 10173", card.name === "Recurra" && card.registrations[0]?.agentId === 10173);
+check("agent card: Recurra + agentId 10173, app endpoint on the app host", card.name === "Recurra" && card.registrations[0]?.agentId === 10173 && card.services.some((x: any) => x.endpoint === "http://app.localhost:8078/"));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 upstash.close();

@@ -119,7 +119,7 @@ async function onFailure(rec: SubRecord, plan: Plan, period: number, code: strin
   if (overdue) {
     await settleClaim(rec.id, period, { state: "failed", at: nowMs, code });
     await saveSub({ ...rec, status: "paused", failingSince: since, failingPeriod: period, lastError: code });
-    await notify(rec.wallet, `⏸ ${plan.name} is paused: the charge kept failing for ${cfg.graceDays} days (${code}). Top up your wallet and press Resume in the app: ${cfg.publicUrl()}/app#subscriptions`);
+    await notify(rec.wallet, `⏸ ${plan.name} is paused: the charge kept failing for ${cfg.graceDays} days (${code}). Top up your wallet and press Resume in the app: ${cfg.appUrl()}/#subscriptions`);
     console.log(`[charge] sub ${rec.id} period ${period} paused (${code})`);
     return { kind: "failed", code, note };
   }

@@ -8,7 +8,8 @@ const { token, webhookSecret } = cfg.telegram;
 if (!token) throw new Error("TELEGRAM_BOT_TOKEN missing");
 if (!/^[A-Za-z0-9_-]{16,256}$/.test(webhookSecret)) throw new Error("TELEGRAM_WEBHOOK_SECRET must be 16-256 chars of A-Z a-z 0-9 _ -");
 
-const url = `${cfg.publicUrl()}/api/telegram`;
+// The app host answers 200 directly (the apex may redirect, and Telegram doesn't follow redirects).
+const url = `${cfg.appUrl()}/api/telegram`;
 const api = (method: string, body?: object) =>
   fetch(`https://api.telegram.org/bot${token}/${method}`, {
     method: "POST",

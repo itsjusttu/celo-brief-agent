@@ -28,6 +28,18 @@ let saved: Saved | null = (() => {
 })();
 let signer: Signer | null = saved ? signerFromPasskey(saved.credential) : null;
 
+/**
+ * Passkeys on the Recurra hosts use rpId "recurra.pro", so one passkey works on recurra.pro and
+ * app.recurra.pro. Anywhere else (the original *.vercel.app host, localhost) the browser default —
+ * the page hostname — stays, so passkeys created there keep working there. A stored credential
+ * carries its own rpId for signing.
+ */
+const rpId = (() => {
+  const r = cfg.passkeyRpId;
+  const h = location.hostname;
+  return r && (h === r || h.endsWith("." + r)) ? r : undefined;
+})();
+
 export const walletAddress = () => saved?.address ?? null;
 const wallet = (): Wallet => ({ address: saved!.address });
 
@@ -37,10 +49,10 @@ function remember(w: { address: Address; signer: Signer & { credential?: Passkey
   localStorage.setItem("rc:wallet", JSON.stringify(saved));
 }
 export async function createWallet() {
-  remember(await client.createPasskeyWallet({ name: "Recurra" }));
+  remember(await client.createPasskeyWallet({ name: "Recurra", ...(rpId ? { rpId } : {}) }));
 }
 export async function recoverWallet() {
-  remember(await client.recoverFromPasskey());
+  remember(await client.recoverFromPasskey(rpId ? { rpId } : undefined));
 }
 export function forgetWallet() {
   localStorage.removeItem("rc:wallet");

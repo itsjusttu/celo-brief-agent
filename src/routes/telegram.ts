@@ -32,7 +32,7 @@ export function createTelegramApp() {
     if (!msg?.text || msg.chat.type !== "private") return c.json({ ok: true }); // ignore groups / non-text
     const chatId = String(msg.chat.id);
     const [cmd, arg] = msg.text.trim().split(/\s+/, 2);
-    const appUrl = `${cfg.publicUrl()}/app`;
+    const appUrl = cfg.appUrl();
 
     background(`telegram ${cmd}`, async () => {
       if (cmd === "/start") {
@@ -55,7 +55,7 @@ export function createTelegramApp() {
             return `• ${p.name}: ${formatUsdt(p.price)} USDT/${periodName(p.period)} — ${s.status}`;
           }),
         );
-        return sendTelegram(chatId, `Your subscriptions:\n${lines.join("\n")}\n\nManage them: ${appUrl}#subscriptions`);
+        return sendTelegram(chatId, `Your subscriptions:\n${lines.join("\n")}\n\nManage them: ${appUrl}/#subscriptions`);
       }
       return sendTelegram(chatId, "Commands: /status");
     });

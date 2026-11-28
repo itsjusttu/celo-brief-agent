@@ -15,7 +15,7 @@ export function createAgentCardApp() {
       image: `${base}/logo.png`,
       services: [
         { name: "web", endpoint: `${base}/` },
-        { name: "app", endpoint: `${base}/app` },
+        { name: "app", endpoint: `${cfg.appUrl()}/` },
       ],
       x402Support: false,
       active: true,
