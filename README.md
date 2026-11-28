@@ -12,9 +12,13 @@ revoke the key, one transaction.
 
 Built for Loops House × Celo "Agents Open for Business" — **Altana Smart Agentic Wallets** track.
 
-Live: **https://celo-brief-agent.vercel.app** · app: [/app](https://celo-brief-agent.vercel.app/app) ·
-demo checkout: [/s/1](https://celo-brief-agent.vercel.app/s/1) (0.25 USDT/week) ·
-[/s/0](https://celo-brief-agent.vercel.app/s/0) (1 USDT/month)
+Live: **https://recurra.pro** · app: [/app](https://recurra.pro/app) ·
+demo checkout: [/s/1](https://recurra.pro/s/1) (0.25 USDT/week) ·
+[/s/0](https://recurra.pro/s/0) (1 USDT/month)
+
+The same deployment also answers on the original host `celo-brief-agent.vercel.app` (no redirect):
+the ERC-8004 agent card URI registered on chain points there, and passkeys are bound to the domain
+they were created on, so wallets created there keep working there.
 
 ```
  subscriber (passkey = admin)                          Celo mainnet

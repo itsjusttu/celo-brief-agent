@@ -10,6 +10,8 @@ const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "
 const T = (tag: string, key: Key, attrs = "") => `<${tag} data-i18n="${key}"${attrs ? " " + attrs : ""}>${esc(t("en", key))}</${tag}>`;
 
 export type PageCfg = {
+  /** Canonical public origin (https://recurra.pro). Links people share use it, whatever host served the page. */
+  publicUrl: string;
   appCodes: string[];
   usdt: string;
   billing: string;
@@ -19,10 +21,10 @@ export type PageCfg = {
 };
 
 function pageCfg(): PageCfg {
-  return { appCodes: cfg.appCodes(), usdt: cfg.usdt, billing: cfg.billing, rpc: cfg.rpc, agentId: cfg.agentId, botUsername: cfg.telegram.botUsername };
+  return { publicUrl: cfg.publicUrl(), appCodes: cfg.appCodes(), usdt: cfg.usdt, billing: cfg.billing, rpc: cfg.rpc, agentId: cfg.agentId, botUsername: cfg.telegram.botUsername };
 }
 
-function shell(page: string, title: string, body: string, extraHead = ""): string {
+function shell(page: string, title: string, body: string, path = "/", extraHead = ""): string {
   const json = JSON.stringify(pageCfg()).replace(/</g, "\\u003c");
   return `<!doctype html>
 <html lang="en">
@@ -33,6 +35,7 @@ function shell(page: string, title: string, body: string, extraHead = ""): strin
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(t("en", "hero.sub"))}">
 <link rel="icon" href="/logo.png">
+<link rel="canonical" href="${esc(cfg.publicUrl() + path)}">
 ${extraHead}
 <style>${CSS}</style>
 </head>
@@ -114,13 +117,13 @@ ${topBar(false)}
   </nav>
   <main id="view" aria-live="polite"><p class="muted" data-i18n="common.loading">${esc(t("en", "common.loading"))}</p></main>
 </div>
-</div>`);
+</div>`, "/app");
 }
 
 function checkoutPage(planId: number): string {
   return shell("checkout", "Recurra — Subscribe", `
 ${topBar(false)}
-<main class="co" id="view" data-plan="${planId}"><p class="muted" data-i18n="common.loading">${esc(t("en", "common.loading"))}</p></main>`);
+<main class="co" id="view" data-plan="${planId}"><p class="muted" data-i18n="common.loading">${esc(t("en", "common.loading"))}</p></main>`, `/s/${planId}`);
 }
 
 export function createPagesApp() {

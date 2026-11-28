@@ -256,6 +256,8 @@ check("link code is one-time", (await store.consumeLinkCode(code)) === null);
 const home = await (await app.request("/")).text();
 check("landing renders", home.includes("Recurra") && home.includes('data-page="landing"') && home.includes("10173"));
 check("app shell renders", (await (await app.request("/app")).text()).includes('data-page="app"'));
+check("canonical link uses PUBLIC_URL, whatever host served the page", home.includes('rel="canonical" href="http://localhost:8078/"') && (await (await app.request("/s/1")).text()).includes('href="http://localhost:8078/s/1"'));
+check("page config carries the canonical origin for shared links", home.includes('"publicUrl":"http://localhost:8078"'));
 check("checkout renders", (await (await app.request("/s/1")).text()).includes('data-plan="1"'));
 check("checkout bad id -> 404", (await app.request("/s/x")).status === 404);
 const card = (await (await app.request("/.well-known/agent-card.json")).json()) as any;

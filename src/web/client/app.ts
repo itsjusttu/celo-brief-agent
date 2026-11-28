@@ -119,7 +119,8 @@ async function renderPlans(): Promise<string> {
   if (!d) return `<h1 class="page-title">${esc(t("tab.plans"))}</h1>${walletPrompt()}`;
   const me = d.wallet.toLowerCase();
   const plans = d.merchant.plans;
-  const link = (p: ApiPlan) => `${location.origin}/s/${p.id}`;
+  // Canonical domain, not location.origin: the app also runs on the old *.vercel.app host.
+  const link = (p: ApiPlan) => `${cfg.publicUrl}/s/${p.id}`;
   const cards = plans.length
     ? plans.map((p) => {
         const editable = p.owner.toLowerCase() === me;
