@@ -13,8 +13,9 @@
     "check:tokens": "tsx src/scripts/checkTokens.ts",
     "verify:tx": "tsx src/scripts/verifyTx.ts",
     "typecheck": "tsc --noEmit",
-    "test": "tsx test/integration.ts",
-    "build": "esbuild src/web/client.ts --bundle --format=esm --platform=browser --target=es2022 --minify --sourcemap --outfile=public/app.js"
+    "test": "tsx src/scripts/checkBundle.ts && tsx test/integration.ts",
+    "build": "esbuild src/web/client.ts --bundle --format=esm --platform=browser --target=es2022 --minify --legal-comments=none --outfile=public/app.js",
+    "check:bundle": "tsx src/scripts/checkBundle.ts"
   },
   "dependencies": {
     "@altananetwork/sdk": "^1.2.0",

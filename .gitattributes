@@ -1,0 +1,2 @@
+# generated bundle: keep byte-for-byte (npm run check:bundle compares it)
+public/app.js -text
