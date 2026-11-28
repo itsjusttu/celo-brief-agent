@@ -118,6 +118,7 @@ npm run dev              # local server (needs the Upstash vars)
 npm run charge:once      # one charging pass, same guards as the cron
 npm run telegram:webhook
 npm run verify:tx -- 0x<hash>
+npm run set:agent-uri -- https://recurra.pro/.well-known/agent-card.json   # ERC-8004 agent URI (dry run; add --send)
 
 cd contracts
 forge test                                   # unit tests + Celo mainnet fork tests
