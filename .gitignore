@@ -2,6 +2,9 @@ node_modules
 dist
 .vercel
 data
+# build output of `npm run build` (src/web/client.ts)
+public/app.js
+public/app.js.map
 
 # secrets — never commit
 .env

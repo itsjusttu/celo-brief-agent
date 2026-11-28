@@ -1,4 +1,4 @@
-// WEB ONBOARDING (the page itself is Bước 4).
+// WEB ONBOARDING. Page markup: src/web/page.ts; browser logic: src/web/client.ts -> public/app.js.
 // Flow for a tester (all in the browser, user's own passkey = admin, non-custodial):
 //  1. createPasskeyWallet({ name: "VN Brief Agent" })  -> user's Altana smart agentic wallet on Celo
 //     (createClient({ chains: [CELO], appCode: [...], agentIdentity: false }))
@@ -24,6 +24,7 @@ import { createPublicClient, http, isAddress, isAddressEqual, type Hex } from "v
 import { deserializeSession, signerFromPrivateKey, keyHashForSessionOrKey, accountHasKey, type SerializedSession } from "@altananetwork/sdk";
 import { cfg } from "../lib/config.js";
 import { encrypt, saveUser, getUser, userIdForWallet, createLinkCode } from "../lib/store.js";
+import { onboardingPage } from "./page.js";
 
 // No `chain`: viem's celo chain adds Celo-specific tx formatters whose types the SDK's
 // generic PublicClient doesn't accept. accountHasKey only does an eth_call on Celo's RPC.
@@ -32,7 +33,9 @@ const pub = createPublicClient({ transport: http(cfg.rpc) });
 export function createWebApp() {
   const app = new Hono();
 
-  app.get("/", (c) => c.html("<h1>VN Brief Agent</h1><p>TODO(Bước 4): onboarding UI (Vietnamese + English)</p>"));
+  app.get("/", (c) =>
+    c.html(onboardingPage({ appCodes: cfg.appCodes(), usdt: cfg.usdt, rpc: cfg.rpc, priceUsd: cfg.seller.priceUsd })),
+  );
 
   app.post("/api/onboard", async (c) => {
     const b = await c.req
