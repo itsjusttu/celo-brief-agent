@@ -78,7 +78,7 @@ contract RecurraBillingTest is Test {
 
     function _subscribe(uint256 planId, uint32 periods) internal returns (uint256 subId) {
         vm.prank(address(wallet));
-        subId = billing.subscribe(planId, periods, KEY);
+        subId = billing.subscribe(planId, periods, KEY, true);
     }
 
     function _pay(bytes32 key, uint256 subId) internal {
@@ -223,20 +223,20 @@ contract RecurraBillingTest is Test {
         _pay(KEY, b);
         vm.prank(address(wallet));
         vm.expectRevert(RecurraBilling.PlanInactive.selector);
-        billing.subscribe(planId, 1, KEY);
+        billing.subscribe(planId, 1, KEY, true);
     }
 
     function test_subscribe_rejectsBadInput() public {
         uint256 planId = _plan(RecurraBilling.Period.Week);
         vm.startPrank(address(wallet));
         vm.expectRevert(RecurraBilling.InvalidSubscription.selector);
-        billing.subscribe(planId, 0, KEY);
+        billing.subscribe(planId, 0, KEY, true);
         vm.expectRevert(RecurraBilling.InvalidSubscription.selector);
-        billing.subscribe(planId, 121, KEY);
+        billing.subscribe(planId, 121, KEY, true);
         vm.expectRevert(RecurraBilling.InvalidSubscription.selector);
-        billing.subscribe(planId, 1, bytes32(0));
+        billing.subscribe(planId, 1, bytes32(0), true);
         vm.expectRevert(RecurraBilling.UnknownPlan.selector);
-        billing.subscribe(99, 1, KEY);
+        billing.subscribe(99, 1, KEY, true);
         vm.stopPrank();
     }
 
@@ -244,5 +244,141 @@ contract RecurraBillingTest is Test {
         uint256 subId = _subscribe(_plan(RecurraBilling.Period.Week), 2);
         vm.expectRevert(RecurraBilling.NotSubscriber.selector);
         billing.cancel(subId);
+    }
+
+    // ------------------------------------------------------------ hardening (v2)
+
+    function test_constructor_rejectsTokenWithoutCode() public {
+        vm.expectRevert(RecurraBilling.InvalidToken.selector);
+        new RecurraBilling(IERC20(makeAddr("not a token")));
+    }
+
+    function test_createPlan_rejectsPayoutThatWouldStrandFunds() public {
+        vm.expectRevert(RecurraBilling.InvalidPlan.selector);
+        billing.createPlan(address(billing), PRICE, RecurraBilling.Period.Week, "A", "");
+        vm.expectRevert(RecurraBilling.InvalidPlan.selector);
+        billing.createPlan(address(usdt), PRICE, RecurraBilling.Period.Week, "A", "");
+    }
+
+    function test_subscribe_rejectsEOA() public {
+        uint256 planId = _plan(RecurraBilling.Period.Week);
+        address eoa = makeAddr("eoa");
+        usdt.mint(eoa, 10e6);
+        vm.prank(eoa);
+        usdt.approve(address(billing), type(uint256).max);
+        vm.prank(eoa);
+        vm.expectRevert(RecurraBilling.NotAnAccount.selector);
+        billing.subscribe(planId, 4, KEY, true);
+    }
+
+    /// Signing up on Sunday night with startNow = false costs nothing until Monday.
+    function test_subscribe_startNextPeriod_noChargeUntilNextPeriod() public {
+        vm.warp(DEC_07_2026 - 3600); // Sunday 23:00 UTC
+        uint256 planId = _plan(RecurraBilling.Period.Week);
+        vm.prank(address(wallet));
+        uint256 subId = billing.subscribe(planId, 2, KEY, false);
+        assertEq(usdt.balanceOf(payout), 0);
+        assertEq(billing.isDue(subId), false);
+        vm.expectRevert(RecurraBilling.AlreadyPaid.selector); // the current period isn't part of it
+        _pay(KEY, subId);
+        vm.warp(DEC_07_2026 + 60); // Monday
+        _pay(KEY, subId);
+        vm.warp(DEC_07_2026 + 7 days + 60);
+        _pay(KEY, subId);
+        vm.warp(DEC_07_2026 + 14 days + 60);
+        vm.expectRevert(RecurraBilling.SubscriptionEnded.selector);
+        _pay(KEY, subId);
+        assertEq(usdt.balanceOf(payout), 2 * PRICE); // exactly `periods` charges
+    }
+
+    function test_subscribe_events_describeTheSchedule() public {
+        vm.warp(NOV_30_2026 + 3600);
+        uint256 planId = _plan(RecurraBilling.Period.Week);
+        vm.expectEmit(true, true, true, true, address(billing));
+        emit RecurraBilling.Subscribed(0, planId, address(wallet), KEY, 2970, 2973);
+        vm.expectEmit(true, true, true, true, address(billing));
+        emit RecurraBilling.Charged(0, planId, address(wallet), payout, 2970, PRICE);
+        _subscribe(planId, 4);
+        vm.expectEmit(true, true, true, true, address(billing));
+        emit RecurraBilling.Subscribed(1, planId, address(wallet), KEY, 2971, 2974);
+        vm.prank(address(wallet));
+        billing.subscribe(planId, 4, KEY, false);
+    }
+
+    // ------------------------------------------------------------------ fuzz
+
+    /// Independent reference: walk years and months with the Gregorian leap rule.
+    function _refMonthIndex(uint256 t) internal pure returns (uint32) {
+        uint256 day = t / 86400;
+        uint256 y = 1970;
+        while (true) {
+            uint256 len = _isLeap(y) ? 366 : 365;
+            if (day < len) break;
+            day -= len;
+            y++;
+        }
+        uint8[12] memory ml = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+        uint256 m;
+        for (; m < 12; m++) {
+            uint256 len = uint256(ml[m]) + (m == 1 && _isLeap(y) ? 1 : 0);
+            if (day < len) break;
+            day -= len;
+        }
+        return uint32(y * 12 + m);
+    }
+
+    function _isLeap(uint256 y) internal pure returns (bool) {
+        return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    }
+
+    function testFuzz_monthIndex_matchesGregorianReference(uint256 t) public view {
+        t = bound(t, 946684800, 7258118400); // 2000 .. 2200 (includes 2100, not a leap year)
+        assertEq(billing.periodIndex(RecurraBilling.Period.Month, t), _refMonthIndex(t));
+    }
+
+    function test_monthLengths_28_29_30_31() public view {
+        RecurraBilling.Period M = RecurraBilling.Period.Month;
+        assertEq(billing.periodStart(M, 2027 * 12 + 2) - billing.periodStart(M, 2027 * 12 + 1), 28 days); // Feb 2027
+        assertEq(billing.periodStart(M, 2028 * 12 + 2) - billing.periodStart(M, 2028 * 12 + 1), 29 days); // Feb 2028
+        assertEq(billing.periodStart(M, 2027 * 12 + 4) - billing.periodStart(M, 2027 * 12 + 3), 30 days); // Apr 2027
+        assertEq(billing.periodStart(M, 2027 * 12 + 1) - billing.periodStart(M, 2027 * 12 + 0), 31 days); // Jan 2027
+        assertEq(billing.periodStart(M, 2100 * 12 + 2) - billing.periodStart(M, 2100 * 12 + 1), 28 days); // Feb 2100
+        assertEq(billing.periodStart(M, 2000 * 12 + 2) - billing.periodStart(M, 2000 * 12 + 1), 29 days); // Feb 2000
+        assertEq(billing.periodStart(M, 2027 * 12 + 0) - billing.periodStart(M, 2026 * 12 + 11), 31 days); // Dec -> Jan
+    }
+
+    function testFuzz_wrongKeyNeverPays(bytes32 key) public {
+        vm.assume(key != KEY);
+        vm.warp(NOV_30_2026);
+        uint256 subId = _subscribe(_plan(RecurraBilling.Period.Week), 10);
+        vm.warp(DEC_07_2026 + 1);
+        vm.expectRevert(RecurraBilling.WrongSessionKey.selector);
+        _pay(key, subId);
+    }
+
+    /// Any schedule of attempts: at most one charge per period, never more than `periods`.
+    function testFuzz_randomScheduleNeverOvercharges(uint8 periods, uint32[12] memory gaps, bool startNow, bool monthly)
+        public
+    {
+        periods = uint8(bound(periods, 1, 6));
+        vm.warp(NOV_30_2026 + 12 hours);
+        RecurraBilling.Period per = monthly ? RecurraBilling.Period.Month : RecurraBilling.Period.Week;
+        uint256 planId = _plan(per);
+        vm.prank(address(wallet));
+        uint256 subId = billing.subscribe(planId, periods, KEY, startNow);
+        uint256 charges = startNow ? 1 : 0;
+        uint32 lastCharged = startNow ? billing.periodIndex(per, block.timestamp) : 0;
+        for (uint256 i; i < gaps.length; i++) {
+            vm.warp(block.timestamp + bound(gaps[i], 0, 45 days));
+            uint32 cur = billing.periodIndex(per, block.timestamp);
+            try wallet.run(KEY, address(billing), abi.encodeCall(RecurraBilling.pay, (subId))) {
+                charges++;
+                assertGt(cur, lastCharged, "charged twice in one period");
+                lastCharged = cur;
+            } catch {}
+        }
+        assertLe(charges, periods);
+        assertEq(usdt.balanceOf(payout), charges * PRICE);
+        assertEq(usdt.balanceOf(address(billing)), 0);
     }
 }

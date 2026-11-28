@@ -1,23 +1,51 @@
 // /s/:planId — the public checkout for one plan.
 import { periodIndex, periodStart } from "../../lib/billing.js";
 import { $, esc, short, scanTx, scanAddr, fmtDate, periodWord, status, busy, api, t, onLang, type ApiPlan } from "./core.js";
-import { walletAddress, createWallet, recoverWallet, balances, quoteGrant, subscribe, explain } from "./wallet.js";
+import { walletAddress, createWallet, recoverWallet, balances, quoteGrant, subscribe, explain, lastPeriodFor } from "./wallet.js";
 
 let plan: ApiPlan | null = null;
 let periods = 0;
-let done: { txHash: string; telegramLink: string | null } | null = null;
+/** true: the current period is the first one and is paid now; false: start with the next period. */
+let startNow = true;
+let done: { txHash: string; telegramLink: string | null; startNow: boolean; firstChargeAt: number } | null = null;
 
 const usdt = (base: bigint) => {
   const whole = base / 1_000_000n, frac = (base % 1_000_000n).toString().padStart(6, "0").replace(/0+$/, "");
   return frac ? `${whole}.${frac}` : `${whole}`;
 };
+const nowSec = () => Math.floor(Date.now() / 1000);
+/** End of the current period = start of the next one. */
+const currentPeriodEnd = (p: ApiPlan) => periodStart(p.period, periodIndex(p.period, nowSec()) + 1);
+/** A period "ends" on its last day (the day before the next one starts at 00:00 UTC). */
+const lastDay = (nextStart: number) => fmtDate(nextStart - 1);
+
+/**
+ * Calendar billing charges a whole period at sign-up. Default to starting next period when less
+ * than 2 days (weekly) or 7 days (monthly) of the current one are left.
+ */
+function defaultStartNow(p: ApiPlan) {
+  const left = currentPeriodEnd(p) - nowSec();
+  return left > (p.period === 0 ? 2 : 7) * 86400;
+}
 
 function summary(p: ApiPlan, n: number) {
-  const last = periodIndex(p.period, Math.floor(Date.now() / 1000)) + n - 1;
-  return t("co.summary", {
+  const vars = {
     price: p.priceUsdt, period: periodWord(p.period), n,
-    total: usdt(BigInt(p.price) * BigInt(n)), end: fmtDate(periodStart(p.period, last + 1)),
-  });
+    total: usdt(BigInt(p.price) * BigInt(n)), end: lastDay(periodStart(p.period, lastPeriodFor(p, n, startNow) + 1)),
+    start: fmtDate(currentPeriodEnd(p)),
+  };
+  return t(startNow ? "co.summary" : "co.summary.next", vars);
+}
+
+function startChoice(p: ApiPlan) {
+  const end = lastDay(currentPeriodEnd(p));
+  const first = fmtDate(currentPeriodEnd(p));
+  const opt = (value: "now" | "next", title: string, desc: string) => `
+    <label class="choice"><input type="radio" name="co-start" value="${value}"${(value === "now") === startNow ? " checked" : ""}>
+      <span><b>${esc(title)}</b><br><span class="small muted">${esc(desc)}</span></span></label>`;
+  return `<label>${esc(t("co.start.label"))}</label>
+    ${opt("now", t("co.start.now"), t("co.start.now.d", { price: p.priceUsdt, period: periodWord(p.period), date: end }))}
+    ${opt("next", t("co.start.next", { period: periodWord(p.period) }), t("co.start.next.d", { date: first }))}`;
 }
 
 function render() {
@@ -26,7 +54,8 @@ function render() {
   const p = plan;
   const addr = walletAddress();
   if (done) {
-    v.innerHTML = `<div class="card"><h3>${esc(t("co.done"))}</h3><p><b>${esc(p.name)}</b> · ${esc(p.priceUsdt)} USDT / ${esc(periodWord(p.period))}</p>
+    const head = done.startNow ? t("co.done") : t("co.done.next", { date: fmtDate(done.firstChargeAt) });
+    v.innerHTML = `<div class="card"><h3>${esc(head)}</h3><p><b>${esc(p.name)}</b> · ${esc(p.priceUsdt)} USDT / ${esc(periodWord(p.period))}</p>
       <p><a href="${scanTx(done.txHash)}" target="_blank" rel="noopener">tx ${esc(short(done.txHash))}</a></p>
       <div class="row" style="margin-top:14px">${done.telegramLink ? `<a class="btn" href="${esc(done.telegramLink)}" target="_blank" rel="noopener">${esc(t("co.tg"))}</a>` : ""}<a class="btn ghost" href="/app#subscriptions">${esc(t("co.open"))}</a></div></div>`;
     return;
@@ -43,6 +72,7 @@ function render() {
   <div class="card" style="margin-top:14px">
     <label for="co-n">${esc(t("co.periods"))}</label>
     <input id="co-n" type="number" min="1" max="120" step="1" value="${periods}" inputmode="numeric">
+    ${startChoice(p)}
     <p class="small" id="co-sum" style="margin-top:10px">${esc(summary(p, periods))}</p>
   </div>
   <div class="card" style="margin-top:14px">
@@ -70,19 +100,22 @@ async function refreshFunds() {
   if (!addr || !plan) return;
   const need = $("#co-need");
   // Both checks are shown together: a new user usually lacks USDT and CELO at the same time.
+  // USDT is needed now only when the current period is paid at sign-up.
   let usdtLine = "";
   try {
     const b = await balances(addr);
     $("#co-bal").textContent = `${b.usdtText} USDT · ${b.celoText} CELO`;
-    if (b.usdt < BigInt(plan.price)) usdtLine = t("co.usdt.short", { price: plan.priceUsdt });
+    if (b.usdt < BigInt(plan.price))
+      usdtLine = startNow ? t("co.usdt.short", { price: plan.priceUsdt }) : t("co.usdt.later", { price: plan.priceUsdt, date: fmtDate(currentPeriodEnd(plan)) });
   } catch {
     $("#co-bal").textContent = "—";
   }
+  const usdtIsError = startNow && !!usdtLine;
   const show = (celoLine: string, celoOk: boolean) =>
-    status(need, [usdtLine, celoLine].filter(Boolean).join("\n"), usdtLine || !celoOk ? "err" : "ok");
-  status(need, [usdtLine, t("co.need.pricing")].filter(Boolean).join("\n"), usdtLine ? "err" : "info");
+    status(need, [usdtLine, celoLine].filter(Boolean).join("\n"), usdtIsError || !celoOk ? "err" : "ok");
+  status(need, [usdtLine, t("co.need.pricing")].filter(Boolean).join("\n"), usdtIsError ? "err" : "info");
   try {
-    const q = await quoteGrant(plan, periods);
+    const q = await quoteGrant(plan, periods, startNow);
     if (!q) return show("", true);
     if (q.ok) show(t("co.need.ok"), true);
     else show(t("co.need.short", { need: q.need, have: q.have }), false);
@@ -100,6 +133,13 @@ function bind() {
       $("#co-sum").textContent = summary(p, n);
     }
   });
+  document.querySelectorAll<HTMLInputElement>('input[name="co-start"]').forEach((r) =>
+    r.addEventListener("change", () => {
+      startNow = r.value === "now";
+      $("#co-sum").textContent = summary(p, periods);
+      if (walletAddress()) void refreshFunds();
+    }),
+  );
   const go = (fn: () => Promise<void>, msg: string) => (ev: Event) =>
     busy(ev.currentTarget as HTMLButtonElement, async () => {
       status($("#w-status"), msg);
@@ -116,9 +156,12 @@ function bind() {
   $("#co-go")?.addEventListener("click", (ev) =>
     busy(ev.currentTarget as HTMLButtonElement, async () => {
       const st = $("#co-status");
+      const chosen = startNow;
       try {
-        const r = await subscribe(p, periods, (s) => status(st, t(s === "grant" ? "co.s.grant" : s === "sub" ? "co.s.sub" : "co.s.save")));
-        done = { txHash: r.txHash, telegramLink: r.telegramLink };
+        const r = await subscribe(p, periods, chosen, (s) =>
+          status(st, t(s === "grant" ? "co.s.grant" : s === "sub" ? (chosen ? "co.s.sub" : "co.s.sub.next") : "co.s.save")),
+        );
+        done = { txHash: r.txHash, telegramLink: r.telegramLink, startNow: chosen, firstChargeAt: chosen ? nowSec() : currentPeriodEnd(p) };
         render();
       } catch (e) {
         status(st, explain(e), "err");
@@ -137,6 +180,7 @@ export async function startCheckout() {
     return;
   }
   periods = plan.period === 0 ? 8 : 12;
+  startNow = defaultStartNow(plan);
   document.title = `${plan.name} — Recurra`;
   onLang(render);
   render();

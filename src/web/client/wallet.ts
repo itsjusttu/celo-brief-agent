@@ -79,17 +79,21 @@ function permissionsFor(p: ApiPlan) {
     spend: [{ token: usdt, limit: BigInt(p.price), period: spendPeriod(p.period) }], // = price per period
   };
 }
-function expiryFor(p: ApiPlan, periods: number) {
-  const last = periodIndex(p.period, Math.floor(Date.now() / 1000)) + periods - 1;
-  return sessionExpiryFor(p.period, last);
+/** Last period of a subscription that starts now (current period) or with the next one. */
+export function lastPeriodFor(p: ApiPlan, periods: number, startNow: boolean) {
+  const cur = periodIndex(p.period, Math.floor(Date.now() / 1000));
+  return (startNow ? cur : cur + 1) + periods - 1;
+}
+function expiryFor(p: ApiPlan, periods: number, startNow: boolean) {
+  return sessionExpiryFor(p.period, lastPeriodFor(p, periods, startNow));
 }
 
 /** Live CELO needed to grant this plan's key (read-only quote, nothing signed). */
-export async function quoteGrant(p: ApiPlan, periods: number): Promise<{ ok: true; need: string } | { ok: false; need: string; have: string } | null> {
+export async function quoteGrant(p: ApiPlan, periods: number, startNow: boolean): Promise<{ ok: true; need: string } | { ok: false; need: string; have: string } | null> {
   if (!saved || !signer) return null;
   const q = await client.quoteGrantSession({
     wallet: wallet(), signer, sessionSigner: signerFromPrivateKey(generatePrivateKey()),
-    permissions: permissionsFor(p), expiry: expiryFor(p, periods), feeToken: zeroAddress, feeSpendLimit: FEE_CAP,
+    permissions: permissionsFor(p), expiry: expiryFor(p, periods, startNow), feeToken: zeroAddress, feeSpendLimit: FEE_CAP,
   });
   const gap = q.lines.map((l) => (l.reason ? celoShortfall(l.reason) : null)).find(Boolean);
   if (gap) return { ok: false, ...gap };
@@ -97,7 +101,7 @@ export async function quoteGrant(p: ApiPlan, periods: number): Promise<{ ok: tru
   return { ok: true, need: Number(formatUnits(need, 18)).toFixed(2) };
 }
 
-type Pending = { planId: number; periods: number; sessionKey: Hex; serialized: SerializedSession; keyHash: Hex; txHash?: Hex };
+type Pending = { planId: number; periods: number; startNow: boolean; sessionKey: Hex; serialized: SerializedSession; keyHash: Hex; txHash?: Hex };
 const pendingKey = (planId: number) => `rc:pending:${planId}:${saved?.address}`;
 
 /**
@@ -107,7 +111,7 @@ const pendingKey = (planId: number) => `rc:pending:${planId}:${saved?.address}`;
  * transaction went through — subscribes twice. That key can only call pay() for a subscription
  * recorded with it, so before subscribe() it can do nothing at all.
  */
-export async function subscribe(p: ApiPlan, periods: number, onStep: (s: "grant" | "sub" | "save") => void) {
+export async function subscribe(p: ApiPlan, periods: number, startNow: boolean, onStep: (s: "grant" | "sub" | "save") => void) {
   if (!saved || !signer) throw new Error("no wallet");
   const plan = planBigints(p);
   let pending: Pending | null = null;
@@ -115,15 +119,15 @@ export async function subscribe(p: ApiPlan, periods: number, onStep: (s: "grant"
     pending = JSON.parse(sessionStorage.getItem(pendingKey(p.id)) ?? "null");
   } catch {}
   // Once the subscribe tx went through, only the server registration is left, whatever the form says now.
-  if (!pending || (!pending.txHash && pending.periods !== periods)) {
+  if (!pending || (!pending.txHash && (pending.periods !== periods || pending.startNow !== startNow))) {
     onStep("grant");
     const sessionKey = generatePrivateKey();
     const granted = await client.grantSession({
       wallet: wallet(), signer, sessionSigner: signerFromPrivateKey(sessionKey),
-      permissions: permissionsFor(p), expiry: expiryFor(p, periods),
+      permissions: permissionsFor(p), expiry: expiryFor(p, periods, startNow),
       feeToken: zeroAddress, feeSpendLimit: FEE_CAP,
     });
-    pending = { planId: p.id, periods, sessionKey, serialized: serializeSession(granted), keyHash: keyHashForSessionOrKey(granted) };
+    pending = { planId: p.id, periods, startNow, sessionKey, serialized: serializeSession(granted), keyHash: keyHashForSessionOrKey(granted) };
     sessionStorage.setItem(pendingKey(p.id), JSON.stringify(pending));
   }
 
@@ -136,7 +140,7 @@ export async function subscribe(p: ApiPlan, periods: number, onStep: (s: "grant"
       wallet: wallet(), signer, feeToken: zeroAddress,
       calls: [
         { to: usdt, value: 0n, data: encodeFunctionData({ abi: ERC20_ABI, functionName: "approve", args: [billing, approveTo] }) },
-        { to: billing, value: 0n, data: encodeFunctionData({ abi: BILLING_ABI, functionName: "subscribe", args: [BigInt(p.id), periods, pending.keyHash] }) },
+        { to: billing, value: 0n, data: encodeFunctionData({ abi: BILLING_ABI, functionName: "subscribe", args: [BigInt(p.id), periods, pending.keyHash, pending.startNow] }) },
       ],
     });
     if (!r.transactionHash || r.status === "FAILED") throw new Error(`subscribe transaction ${r.status}`);

@@ -91,6 +91,9 @@ details p{color:var(--muted);margin:8px 0 0}
 
 /* checkout */
 .co{max-width:560px;margin:0 auto;padding:22px 18px 60px}
+.choice{display:flex;gap:10px;align-items:flex-start;margin:8px 0 0;padding:11px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg2);color:var(--fg);cursor:pointer}
+.choice input{width:auto;min-height:0;margin-top:4px;accent-color:var(--yellow)}
+.choice:has(input:checked){border-color:rgba(252,255,82,.55)}
 .price{font-size:2.2rem;font-weight:800;color:var(--yellow);line-height:1.1}
 .price small{font-size:1rem;color:var(--muted);font-weight:500}
 `;

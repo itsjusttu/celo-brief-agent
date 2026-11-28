@@ -21,7 +21,7 @@ export const TOKENS = {
 } as const;
 
 /** RecurraBilling on Celo mainnet (Sourcify-verified). */
-export const BILLING_MAINNET = "0xDb3Af71bF8Ab1b3d49B6f30cAEa769653f3C4008" as Address;
+export const BILLING_MAINNET = "0xb8F00170432a7C268e9f84AFbaC9c48025327822" as Address;
 
 const CODE_RE = /^[a-z0-9_]{1,32}$/;
 

@@ -12,3 +12,8 @@ cbor_metadata = false
 
 [rpc_endpoints]
 celo = "https://forno.celo.org"
+
+[invariant]
+runs = 256
+depth = 100
+fail_on_revert = false

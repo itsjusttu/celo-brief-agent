@@ -35,7 +35,7 @@ export const BILLING_ABI = [
   },
   {
     type: "function", name: "subscribe", stateMutability: "nonpayable",
-    inputs: [{ name: "planId", type: "uint256" }, { name: "periods", type: "uint32" }, { name: "keyHash", type: "bytes32" }],
+    inputs: [{ name: "planId", type: "uint256" }, { name: "periods", type: "uint32" }, { name: "keyHash", type: "bytes32" }, { name: "startNow", type: "bool" }],
     outputs: [{ name: "subId", type: "uint256" }],
   },
   { type: "function", name: "pay", stateMutability: "nonpayable", inputs: [{ name: "subId", type: "uint256" }], outputs: [] },

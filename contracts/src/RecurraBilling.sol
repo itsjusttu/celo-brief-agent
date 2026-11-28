@@ -18,8 +18,9 @@ interface IERC20 {
 /// - A plan's price and payout are fixed at creation. Editing a plan changes its name,
 ///   description and whether it is open; a new price is a new plan.
 /// - `subscribe` is sent by the subscriber's wallet (passkey admin). It records the session
-///   key allowed to pay for this subscription, the last period it covers, and charges the
-///   current period at once.
+///   key allowed to pay for this subscription and the last period it covers. With
+///   `startNow` it charges the current period at once; without, the first charge is the next
+///   period's (so signing up late in a period never costs two periods within hours).
 /// - `pay` charges the current period only, once, at the plan's price, to the plan's payout,
 ///   and only when the subscriber's wallet runs it under the recorded session key. Missed
 ///   periods are never charged later. Revoking that session key therefore ends the
@@ -97,8 +98,12 @@ contract RecurraBilling {
     error AlreadyPaid();
     error SubscriptionEnded();
     error TransferFailed();
+    error NotAnAccount();
+    error InvalidToken();
 
     constructor(IERC20 token_) {
+        // A call to an address without code "succeeds" with no return data: refuse it here.
+        if (address(token_).code.length == 0) revert InvalidToken();
         token = token_;
     }
 
@@ -111,7 +116,10 @@ contract RecurraBilling {
         string calldata name,
         string calldata description
     ) external returns (uint256 planId) {
-        if (payout == address(0) || price == 0) revert InvalidPlan();
+        // The token refuses transfers to itself; payments to this contract would be stuck.
+        if (payout == address(0) || payout == address(this) || payout == address(token) || price == 0) {
+            revert InvalidPlan();
+        }
         _checkText(name, description);
         planId = _plans.length;
         _plans.push(Plan(msg.sender, payout, price, period, true, name, description));
@@ -131,19 +139,29 @@ contract RecurraBilling {
 
     // ------------------------------------------------------------ subscribing
 
-    /// @notice Sent by the subscriber's wallet. Charges the current period now.
-    /// @param periods How many periods the subscriber agrees to pay, the current one included.
-    /// @param keyHash The account keyHash of the session key that may charge later periods.
-    function subscribe(uint256 planId, uint32 periods, bytes32 keyHash) external returns (uint256 subId) {
+    /// @notice Sent by the subscriber's wallet.
+    /// @param periods How many periods the subscriber agrees to pay in total.
+    /// @param keyHash The account keyHash of the session key that may charge the periods after
+    ///        the first one (all of them when `startNow` is false).
+    /// @param startNow true: the current period is the first one and is charged now.
+    ///        false: the first period is the next one; nothing is charged now.
+    function subscribe(uint256 planId, uint32 periods, bytes32 keyHash, bool startNow)
+        external
+        returns (uint256 subId)
+    {
         Plan storage p = _plan(planId);
         if (!p.active) revert PlanInactive();
         if (periods == 0 || periods > MAX_PERIODS || keyHash == bytes32(0)) revert InvalidSubscription();
+        _requireAccount(msg.sender);
         uint32 current = periodIndex(p.period, block.timestamp);
-        uint32 last = current + periods - 1;
+        // lastPaid = current in both cases: with startNow it is paid below; without, the current
+        // period is simply not part of the subscription, so the first charge is current + 1.
+        uint32 first = startNow ? current : current + 1;
+        uint32 last = first + periods - 1;
         subId = _subs.length;
         _subs.push(Subscription(msg.sender, uint64(planId), current, last, false, keyHash));
-        emit Subscribed(subId, planId, msg.sender, keyHash, current, last);
-        _charge(subId, planId, p, current);
+        emit Subscribed(subId, planId, msg.sender, keyHash, first, last);
+        if (startNow) _charge(subId, planId, p, current);
     }
 
     /// @notice Charges the current period. Run by the subscriber's wallet under the session key.
@@ -223,6 +241,16 @@ contract RecurraBilling {
             address(token).call(abi.encodeCall(IERC20.transferFrom, (payer, p.payout, p.price)));
         if (!ok || (ret.length != 0 && !abi.decode(ret, (bool)))) revert TransferFailed();
         emit Charged(subId, planId, payer, p.payout, period, p.price);
+    }
+
+    /// @dev Only accounts that can say which key is executing can ever be charged by `pay`
+    /// (an EOA or a wallet without getContextKeyHash would get a subscription that never renews).
+    function _requireAccount(address a) internal view {
+        if (a.code.length == 0) revert NotAnAccount();
+        try IContextKeyHash(a).getContextKeyHash() returns (bytes32) {}
+        catch {
+            revert NotAnAccount();
+        }
     }
 
     function _plan(uint256 planId) internal view returns (Plan storage) {

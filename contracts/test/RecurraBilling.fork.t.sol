@@ -29,6 +29,11 @@ interface IIthacaAccount {
     function getNonce(uint192 seqKey) external view returns (uint256);
 }
 
+/// IthacaAccount's own period math (public pure on the real implementation).
+interface IAltanaPeriods {
+    function startOfSpendPeriod(uint256 unixTimestamp, uint8 period) external pure returns (uint256);
+}
+
 interface IUSDT {
     function approve(address spender, uint256 amount) external returns (bool);
     function balanceOf(address who) external view returns (uint256);
@@ -90,7 +95,7 @@ contract RecurraBillingForkTest is Test {
     function _subscribe(uint32 periods, bytes32 keyHash) internal returns (uint256 subId) {
         vm.startPrank(wallet);
         IUSDT(USDT).approve(address(billing), uint256(PRICE) * periods);
-        subId = billing.subscribe(planId, periods, keyHash);
+        subId = billing.subscribe(planId, periods, keyHash, true);
         vm.stopPrank();
     }
 
@@ -210,5 +215,105 @@ contract RecurraBillingForkTest is Test {
         _nextWeek();
         _payReverts(sessionPk, sessionHash, subId, abi.encodeWithSelector(RecurraBilling.SubscriptionEnded.selector));
         assertEq(IUSDT(USDT).balanceOf(payout), 2 * PRICE);
+    }
+
+    // -------------------------------------------------- calendar vs the real Altana account
+
+    /// The contract's periods are exactly the periods the Altana account resets its caps on.
+    function testFuzz_fork_periodsMatchAltanaSpendPeriods(uint256 t) public view {
+        t = bound(t, 946684800, 7258118400); // 2000 .. 2200
+        IAltanaPeriods acct = IAltanaPeriods(wallet);
+        assertEq(
+            billing.periodStart(RecurraBilling.Period.Week, billing.periodIndex(RecurraBilling.Period.Week, t)),
+            acct.startOfSpendPeriod(t, WEEK),
+            "week start differs from Altana"
+        );
+        assertEq(
+            billing.periodStart(RecurraBilling.Period.Month, billing.periodIndex(RecurraBilling.Period.Month, t)),
+            acct.startOfSpendPeriod(t, MONTH),
+            "month start differs from Altana"
+        );
+    }
+
+    /// Sunday 23:59 then Monday 00:01: two periods for the contract and for the Altana cap.
+    function test_fork_weekly_acrossSundayMidnight() public {
+        uint256 subId = _subscribe(6, sessionHash);
+        uint32 i = billing.periodIndex(RecurraBilling.Period.Week, block.timestamp);
+        uint256 nextMonday = billing.periodStart(RecurraBilling.Period.Week, i + 2);
+        vm.warp(nextMonday - 60); // Sunday 23:59 of week i+1
+        _pay(sessionPk, sessionHash, subId);
+        vm.warp(nextMonday + 60); // Monday 00:01 of week i+2
+        _pay(sessionPk, sessionHash, subId);
+        assertEq(IUSDT(USDT).balanceOf(payout), 3 * PRICE);
+    }
+
+    /// Monthly plan under a real Month cap: Jan 31 23:59 -> Feb 1, and Feb 29 (leap) -> Mar 1.
+    function test_fork_monthly_acrossMonthEnds_andLeapDay() public {
+        uint256 monthlyPlan = billing.createPlan(payout, 1_000_000, RecurraBilling.Period.Month, "Alpha", "");
+        uint256 pk = uint256(keccak256("recurra monthly session"));
+        vm.warp(1832500800); // 2028-01-26 12:00 UTC
+        bytes32 key = _grantUntil(pk, 1_000_000, MONTH, 1832500800 + 200 days);
+        vm.startPrank(wallet);
+        IUSDT(USDT).approve(address(billing), 5_000_000);
+        uint256 subId = billing.subscribe(monthlyPlan, 5, key, true); // pays January 2028
+        vm.stopPrank();
+        vm.warp(1832975940); // 2028-01-31 23:59 UTC: still January
+        _payReverts(pk, key, subId, abi.encodeWithSelector(RecurraBilling.AlreadyPaid.selector));
+        vm.warp(1832976060); // 2028-02-01 00:01 UTC
+        _pay(pk, key, subId);
+        vm.warp(1835481540); // 2028-02-29 23:59 UTC (leap day): still February
+        _payReverts(pk, key, subId, abi.encodeWithSelector(RecurraBilling.AlreadyPaid.selector));
+        vm.warp(1835481660); // 2028-03-01 00:01 UTC
+        _pay(pk, key, subId);
+        assertEq(IUSDT(USDT).balanceOf(payout), 3_000_000);
+    }
+
+    /// startNow = false: nothing is charged at sign-up; the session pays from the next period.
+    function test_fork_startNextPeriod_firstChargeBySession() public {
+        vm.startPrank(wallet);
+        IUSDT(USDT).approve(address(billing), uint256(PRICE) * 2);
+        uint256 subId = billing.subscribe(planId, 2, sessionHash, false);
+        vm.stopPrank();
+        assertEq(IUSDT(USDT).balanceOf(payout), 0);
+        _payReverts(sessionPk, sessionHash, subId, abi.encodeWithSelector(RecurraBilling.AlreadyPaid.selector));
+        _nextWeek();
+        _pay(sessionPk, sessionHash, subId);
+        _nextWeek();
+        _pay(sessionPk, sessionHash, subId);
+        _nextWeek();
+        _payReverts(sessionPk, sessionHash, subId, abi.encodeWithSelector(RecurraBilling.SubscriptionEnded.selector));
+        assertEq(IUSDT(USDT).balanceOf(payout), 2 * PRICE);
+    }
+
+    /// A random schedule of attempts on mainnet state: one charge per week at most, never more
+    /// than the agreed periods, the contract never holds USDT.
+    function testFuzz_fork_randomSchedule(uint32[8] memory gaps) public {
+        uint256 subId = _subscribe(4, sessionHash);
+        uint256 charges = 1;
+        uint32 last = billing.periodIndex(RecurraBilling.Period.Week, block.timestamp);
+        for (uint256 i; i < gaps.length; i++) {
+            vm.warp(block.timestamp + bound(gaps[i], 0, 10 days));
+            uint32 cur = billing.periodIndex(RecurraBilling.Period.Week, block.timestamp);
+            bytes memory data = _signedPay(sessionPk, sessionHash, subId);
+            try IIthacaAccount(wallet).execute(MODE_WITH_OPDATA, data) {
+                charges++;
+                assertGt(cur, last);
+                last = cur;
+            } catch {}
+        }
+        assertLe(charges, 4);
+        assertEq(IUSDT(USDT).balanceOf(payout), charges * PRICE);
+        assertEq(IUSDT(USDT).balanceOf(address(billing)), 0);
+    }
+
+    function _grantUntil(uint256 pk, uint256 cap, uint8 period, uint256 expiry) internal returns (bytes32 keyHash) {
+        IIthacaAccount.Key memory k = IIthacaAccount.Key({
+            expiry: uint40(expiry), keyType: 2, isSuperAdmin: false, publicKey: abi.encode(vm.addr(pk))
+        });
+        vm.startPrank(wallet);
+        keyHash = IIthacaAccount(wallet).authorize(k);
+        IIthacaAccount(wallet).setCanExecute(keyHash, address(billing), RecurraBilling.pay.selector, true);
+        IIthacaAccount(wallet).setSpendLimit(keyHash, USDT, period, cap);
+        vm.stopPrank();
     }
 }

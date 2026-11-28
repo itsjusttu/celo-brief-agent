@@ -22,10 +22,12 @@ bạn cần** trước khi bạn ký. Mỗi gói đăng ký thêm sau này chỉ
    ⚠️ Phải dùng tiền của bạn. Mình không chuyển tiền giúp được, vì như vậy không được tính là người dùng thật.
 4. Chọn số kỳ (mặc định 8 tuần hoặc 12 tháng), rồi bấm **Grant key & subscribe** và xác nhận passkey 2 lần:
    - lần 1: cấp key cho agent (chỉ gọi được `RecurraBilling.pay`, tối đa giá gói mỗi kỳ, hết hạn sau kỳ cuối);
-   - lần 2: duyệt số USDT cho các kỳ đã chọn và trả kỳ đầu.
+   - lần 2: duyệt số USDT cho các kỳ đã chọn và đăng ký (trả luôn kỳ hiện tại nếu chọn "Bắt đầu ngay").
 5. Bấm **Get Telegram notifications** để nhận tin mỗi lần bị thu, khi thanh toán lỗi, hoặc khi gói kết thúc.
 
-Kỳ thu theo lịch UTC: gói tuần thu vào thứ Hai, gói tháng thu vào ngày 1. Đăng ký giữa kỳ vẫn trả đủ kỳ đó.
+Kỳ thu theo lịch UTC: gói tuần thu vào thứ Hai, gói tháng thu vào ngày 1. Ở bước chọn số kỳ, bạn chọn
+**Bắt đầu ngay** (trả kỳ hiện tại luôn) hoặc **Bắt đầu từ kỳ sau** (chưa thu gì, lần thu đầu vào đầu kỳ sau).
+Nếu kỳ hiện tại sắp hết, trang tự chọn "từ kỳ sau" để bạn không bị thu 2 lần trong vài giờ.
 
 **Muốn hủy?** Mở https://celo-brief-agent.vercel.app/app#subscriptions và bấm **Cancel (revoke key)**.
 Một giao dịch, có hiệu lực ngay; sau đó không ai thu được gói đó nữa.

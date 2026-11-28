@@ -20,8 +20,9 @@ demo checkout: [/s/1](https://celo-brief-agent.vercel.app/s/1) (0.25 USDT/week) 
  subscriber (passkey = admin)                          Celo mainnet
    │ grantSession: allow RecurraBilling.pay only, ───► Altana account + KeyStore
    │   spend cap = plan price per week/month, expiry = last period
-   │ execute (passkey): USDT.approve + RecurraBilling.subscribe(plan, periods, keyHash)
-   │   → charges period 1 now, records which session key may pay later periods
+   │ execute (passkey): USDT.approve + RecurraBilling.subscribe(plan, periods, keyHash, startNow)
+   │   → records which session key may pay; startNow charges the current period now,
+   │     otherwise the first charge is the next period's (no double charge late in a period)
    ▼
  /api/subscriptions ── checks the key is granted on chain and is the one recorded ──► Upstash (encrypted key)
                                                                         │
@@ -33,6 +34,8 @@ demo checkout: [/s/1](https://celo-brief-agent.vercel.app/s/1) (0.25 USDT/week) 
 ```
 
 ## Why the subscriber is safe
+
+Full security model, assumptions and known limits: [docs/CONTRACT.md](docs/CONTRACT.md).
 
 Three independent layers, each enforced by a contract, not by our server:
 
@@ -47,22 +50,28 @@ the USDT cap (= the price) and make the charge fail.
 
 ### Verified against the real Altana account
 
+Tests: 22 unit (incl. calendar fuzzing against a Gregorian reference), invariant tests
+(≤ price × periods, ≤ 1 charge per period, only the recorded usable key, nothing after cancel,
+contract holds nothing) and 14 mainnet-fork tests.
+
 `contracts/test/RecurraBilling.fork.t.sol` forks Celo mainnet, delegates a fresh EOA (EIP-7702) to
 the same proxy Altana wallets use (`0xc0F1…6fA3` → IthacaAccount `0x4B5d…fA79`), grants a session
 the way `grantSession` does and lets the session sign `execute` itself. It shows: the session pays
 next week; a second charge in the same week reverts (`AlreadyPaid`); **the Altana spend cap blocks
 an over-cap pull** (`ExceededSpendLimit(USDT)`); another session of the same wallet cannot pay
 (`WrongSessionKey`); revoked and expired keys cannot pay; the session cannot call `USDT.transfer`
-(`UnauthorizedCall`); nothing after the last period.
+(`UnauthorizedCall`); nothing after the last period; the contract's calendar equals the account's
+own `startOfSpendPeriod` (fuzzed 2000–2200) and month ends / leap day work under a real Month cap.
 
 ## On-chain proof (Celo mainnet)
 
 | What | Transaction / address |
 |---|---|
 | ERC-8004 identity, **agentId 10173** | [`0x450f8927…7fdacf`](https://celoscan.io/tx/0x450f8927e568ec8c3fba194403351e626f465c2b869cf9c6b228841e937fdacf) — owner = agent wallet `0x4De2308D558E01B0Aa1b5371A4d0b26D2e2988d1`, `tokenURI` = the agent card |
-| **RecurraBilling** | [`0xDb3Af71bF8Ab1b3d49B6f30cAEa769653f3C4008`](https://celoscan.io/address/0xDb3Af71bF8Ab1b3d49B6f30cAEa769653f3C4008) — [Sourcify match](https://repo.sourcify.dev/42220/0xDb3Af71bF8Ab1b3d49B6f30cAEa769653f3C4008); deploy tx [`0x35af9586…8682147`](https://celoscan.io/tx/0x35af95865d6446a6d42cf9076fd666bda88e23c79d11ddcaefb7ec5ec8682147) (tagged) |
-| Demo plan 0 "0xTu Alpha" — 1 USDT/month | [`0x00e7e632…e7b6`](https://celoscan.io/tx/0x00e7e632e326d8be573ded63a8f832c29cceda3ac85cf93428566cfbac89e7b6) (tagged) |
-| Demo plan 1 "0xTu Alpha Weekly" — 0.25 USDT/week | [`0x17e1ff95…0761`](https://celoscan.io/tx/0x17e1ff95a9a34878858327bfeb22e303f370ea46293aea3dcbec2f4dc3fe0761) (tagged) |
+| **RecurraBilling v2** (live) | [`0xb8F00170432a7C268e9f84AFbaC9c48025327822`](https://celoscan.io/address/0xb8F00170432a7C268e9f84AFbaC9c48025327822) — [Sourcify match](https://repo.sourcify.dev/42220/0xb8F00170432a7C268e9f84AFbaC9c48025327822); deploy tx [`0xaa33e58e…c002c9`](https://celoscan.io/tx/0xaa33e58e34bac7886905022e6e2361c4aba567721f458e580e52496ee1c002c9) (tagged) |
+| Demo plan 0 "0xTu Alpha" — 1 USDT/month | [`0xee394489…a27b`](https://celoscan.io/tx/0xee39448995a127033b0c2171ffe5fa281f0779cdce443bf7c27a046d7d5aa27b) (tagged) |
+| Demo plan 1 "0xTu Alpha Weekly" — 0.25 USDT/week | [`0x494f915b…93c6`](https://celoscan.io/tx/0x494f915b196db7cc2a5bc4d01a219983e4c058fe31fb11a16084953ced5f93c6) (tagged) |
+| RecurraBilling v1 — **superseded**, no subscriptions | [`0xDb3Af71bF8Ab1b3d49B6f30cAEa769653f3C4008`](https://celoscan.io/address/0xDb3Af71bF8Ab1b3d49B6f30cAEa769653f3C4008) (source at commit `ffb36be`, Sourcify match). Replaced after an internal review: v2 adds `startNow` and input hardening, see [docs/CONTRACT.md](docs/CONTRACT.md). |
 
 Every transaction Recurra sends or has a wallet send through `execute` carries the ERC-8021 tag
 `vn_brief_agent,celo_9eb672380885` (check any hash with `npm run verify:tx -- 0x…`). Known gap:

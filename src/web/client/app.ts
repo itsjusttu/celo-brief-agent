@@ -216,7 +216,7 @@ async function renderSubs(): Promise<string> {
         <p class="small">${planPrice(s.plan)} · #${s.id}</p>
         <dl class="kv">
           <dt>${esc(t("subs.next"))}</dt><dd>${s.nextChargeAt ? esc(fmtDate(s.nextChargeAt)) : "—"}</dd>
-          <dt>${esc(t("subs.ends"))}</dt><dd>${esc(fmtDate(s.endsAt))}</dd>
+          <dt>${esc(t("subs.ends"))}</dt><dd>${esc(fmtDate(s.endsAt - 1))}</dd>
           <dt>${esc(t("subs.cap"))}</dt><dd>${esc(capText)}</dd>
           <dt>${esc(t("subs.allow"))}</dt><dd><code>RecurraBilling.pay</code> · <a class="mono" href="${scanAddr(cfg.billing)}" target="_blank" rel="noopener">${esc(short(cfg.billing))}</a></dd>
           <dt>${esc(t("subs.expiry"))}</dt><dd>${esc(fmtDateTime(s.sessionExpiry))}</dd>
