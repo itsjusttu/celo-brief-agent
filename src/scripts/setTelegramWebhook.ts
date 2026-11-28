@@ -1,7 +1,7 @@
 // Points the Telegram bot at the deployed webhook. Run once after the first deploy
 // (and again if the domain or secret changes):
 //   npm run telegram:webhook
-// Needs TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET and SELLER_PUBLIC_URL in .env (same values as on Vercel).
+// Needs TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET and PUBLIC_URL in .env (same values as on Vercel).
 import { cfg } from "../lib/config.js";
 
 const { token, webhookSecret } = cfg.telegram;
@@ -18,6 +18,6 @@ const api = (method: string, body?: object) =>
 
 const set = await api("setWebhook", { url, secret_token: webhookSecret, allowed_updates: ["message"], drop_pending_updates: true });
 console.log("setWebhook:", set.ok ? "ok" : set.description);
-await api("setMyCommands", { commands: [{ command: "brief", description: "Nhận bản tin ngay / Get the brief now" }] });
+await api("setMyCommands", { commands: [{ command: "status", description: "Your subscriptions / Gói đang dùng" }] });
 const info = await api("getWebhookInfo");
 console.log("webhook url:", info.result?.url, "| pending:", info.result?.pending_update_count, "| last error:", info.result?.last_error_message ?? "none");

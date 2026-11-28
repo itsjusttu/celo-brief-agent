@@ -1,57 +1,99 @@
-# VN Brief Agent
+# Recurra — USDT subscriptions on Celo, collected by an agent you can switch off in one transaction
 
-An agent that acts from the user's **Altana smart agentic wallet on Celo** under a capped session key
-(spend cap per day, expiry, revocable in one tx). Every morning it **pays for a crypto brief over x402**
-and delivers it to the user's Telegram in Vietnamese/English.
+**Problem.** Crypto has no "subscribe" button. Merchants chase invoices every period, subscribers
+have to remember to pay, and the usual workaround — an unlimited token approval to an app — lets
+that app take everything.
 
-Built for Loops House × Celo "Agents Open for Business" — Altana Smart Agentic Wallets track
-(+ Agent Vault track, optional).
+**Recurra.** A merchant creates a plan (name, USDT price, weekly or monthly) and shares a checkout
+link. The subscriber, from their own **Altana smart agentic wallet** (passkey, non-custodial),
+grants Recurra's agent a session key that can do exactly one thing: pay *this* plan, at most its
+price per period, until the last period they chose. Each period the agent collects once. Cancel =
+revoke the key, one transaction.
+
+Built for Loops House × Celo "Agents Open for Business" — **Altana Smart Agentic Wallets** track.
+
+Live: **https://celo-brief-agent.vercel.app** · app: [/app](https://celo-brief-agent.vercel.app/app) ·
+demo checkout: [/s/1](https://celo-brief-agent.vercel.app/s/1) (0.25 USDT/week) ·
+[/s/0](https://celo-brief-agent.vercel.app/s/0) (1 USDT/month)
 
 ```
- user (passkey = admin)                      Celo mainnet
-   │ createPasskeyWallet + grantSession ──►  Altana KeyStore (cap, expiry)
+ subscriber (passkey = admin)                          Celo mainnet
+   │ grantSession: allow RecurraBilling.pay only, ───► Altana account + KeyStore
+   │   spend cap = plan price per week/month, expiry = last period
+   │ execute (passkey): USDT.approve + RecurraBilling.subscribe(plan, periods, keyHash)
+   │   → charges period 1 now, records which session key may pay later periods
    ▼
- web onboarding ──► Upstash Redis (serialized session + encrypted session key)
-                          │
- Vercel Cron (daily) ─────┘── fetchWithX402 ──► seller /brief (x402, USDT)
-        │                                          │ settle via api.x402.celo.org
-        └── Telegram (webhook) ◄── brief ──────────┘
- ERC-8004 identity: agent card at /.well-known/agent-card.json
- ERC-8021 tags: viem withAttribution on our own txs; createClient({ appCode }) on Altana execute
+ /api/subscriptions ── checks the key is granted on chain and is the one recorded ──► Upstash (encrypted key)
+                                                                        │
+ Vercel Cron 01:00 UTC ── for each due subscription ──────────────────┘
+   claim (sub, period) in Redis → Altana execute(session, RecurraBilling.pay(subId))  [ERC-8021 tagged]
+   → USDT moves subscriber → plan payout, once per calendar period
+   failure → grace (3 days, Telegram reminders) → paused; revoked key → cancelled
+ ERC-8004 identity: agentId 10173, card at /.well-known/agent-card.json
 ```
 
-Live: **https://celo-brief-agent.vercel.app** (onboarding) · agent card:
-[/.well-known/agent-card.json](https://celo-brief-agent.vercel.app/.well-known/agent-card.json)
+## Why the subscriber is safe
 
-## Proof on Celo mainnet
+Three independent layers, each enforced by a contract, not by our server:
 
-All hashes below were read back from chain (receipts, decoded events) on 2026-11-29.
-
-| What | Transaction | Details |
+| Layer | Guarantee | Where |
 |---|---|---|
-| ERC-8004 identity | [`0x450f8927…7fdacf`](https://celoscan.io/tx/0x450f8927e568ec8c3fba194403351e626f465c2b869cf9c6b228841e937fdacf) | **agentId 10173** on the Identity Registry `0x8004A169…a432`, owner = agent wallet `0x4De2308D558E01B0Aa1b5371A4d0b26D2e2988d1`, `tokenURI` = the agent card above. Tagged `vn_brief_agent,celo_9eb672380885`. |
-| Altana session grant | [`0xcbe23aa0…8e39b`](https://celoscan.io/tx/0xcbe23aa0085491d2c30705e04437128a8e852daeef2c78ef29ba0c9b8db8e39b) | Altana wallet [`0x3F8D590356b424a5AA7E12ec8DF7617F394265a5`](https://celoscan.io/address/0x3F8D590356b424a5AA7E12ec8DF7617F394265a5) authorizes the session key (keyHash `0xcf2e9d53…f2f0a`). Events: `SpendLimitSet` USDT **0.05 / day**; `CanExecuteSet` USDT `transfer` (plus the Altana orchestrator the SDK adds); `KeyRegistered` root + session key in the Celo KeyStore, session **expiry 2026-12-12 18:47 UTC**; USDT→Permit2 approval and USDT + Permit2 signature checkers for x402. |
-| x402 payment (`/brief`) | [`0x616730a2…b62c5`](https://celoscan.io/tx/0x616730a27b0f312debc897425c30d59399c7cc5a18c24e3644980e259c4b62c5) | `transferWithAuthorization` of **0.01 USDT** from the Altana wallet above to the seller PayTo `0xd1AffC3b88E23bCBfF209b36267744f8e2035BFB`, settled by the Celo x402 facilitator, signed by the capped session key. |
-| Revoke | _pending_ | |
+| **RecurraBilling** | `pay(subId)` charges the plan's **fixed price** to the plan's **fixed payout**, **once per calendar period**, never a missed period later, never after the last agreed period — and only when the subscriber's wallet runs it **under the session key recorded at subscribe time** (`getContextKeyHash()`). Revoking that key ends the subscription: no other key of the wallet can pay it. No owner, no upgrades, holds no funds. | [`contracts/src/RecurraBilling.sol`](contracts/src/RecurraBilling.sol) |
+| **Altana account** (IthacaAccount) | The session can only call `RecurraBilling.pay`; its USDT spend cap is the plan price per week/month and counts **any balance decrease** during the batch, including a contract pulling with `transferFrom`; approvals a session makes are reset after the batch; the key expires after the last period. | session grant in [`src/web/client/wallet.ts`](src/web/client/wallet.ts) |
+| **Charger** | One Redis claim per (subscription, period) before sending, so overlapping cron runs never even send twice; the chain is re-read before every attempt. | [`src/agent/charger.ts`](src/agent/charger.ts) |
 
-Notes for reviewers:
-- These three runs are the **builder's own end-to-end test** (the test wallet was funded from the
-  builder's wallet), not independent-user traction.
-- x402 payments carry no ERC-8021 tag by design; they are counted by the registered PayTo address.
-- `@altananetwork/sdk` 1.2.0 tags `execute` only: `grantSession` / `revokeSession` ignore
-  `createClient({ appCode })`, so the grant above carries no tag (checked with `npm run verify:tx`).
+Relay fees are paid in CELO under a separate daily CELO cap: a fee in USDT would count against
+the USDT cap (= the price) and make the charge fail.
+
+### Verified against the real Altana account
+
+`contracts/test/RecurraBilling.fork.t.sol` forks Celo mainnet, delegates a fresh EOA (EIP-7702) to
+the same proxy Altana wallets use (`0xc0F1…6fA3` → IthacaAccount `0x4B5d…fA79`), grants a session
+the way `grantSession` does and lets the session sign `execute` itself. It shows: the session pays
+next week; a second charge in the same week reverts (`AlreadyPaid`); **the Altana spend cap blocks
+an over-cap pull** (`ExceededSpendLimit(USDT)`); another session of the same wallet cannot pay
+(`WrongSessionKey`); revoked and expired keys cannot pay; the session cannot call `USDT.transfer`
+(`UnauthorizedCall`); nothing after the last period.
+
+## On-chain proof (Celo mainnet)
+
+| What | Transaction / address |
+|---|---|
+| ERC-8004 identity, **agentId 10173** | [`0x450f8927…7fdacf`](https://celoscan.io/tx/0x450f8927e568ec8c3fba194403351e626f465c2b869cf9c6b228841e937fdacf) — owner = agent wallet `0x4De2308D558E01B0Aa1b5371A4d0b26D2e2988d1`, `tokenURI` = the agent card |
+| **RecurraBilling** | [`0xDb3Af71bF8Ab1b3d49B6f30cAEa769653f3C4008`](https://celoscan.io/address/0xDb3Af71bF8Ab1b3d49B6f30cAEa769653f3C4008) — [Sourcify match](https://repo.sourcify.dev/42220/0xDb3Af71bF8Ab1b3d49B6f30cAEa769653f3C4008); deploy tx [`0x35af9586…8682147`](https://celoscan.io/tx/0x35af95865d6446a6d42cf9076fd666bda88e23c79d11ddcaefb7ec5ec8682147) (tagged) |
+| Demo plan 0 "0xTu Alpha" — 1 USDT/month | [`0x00e7e632…e7b6`](https://celoscan.io/tx/0x00e7e632e326d8be573ded63a8f832c29cceda3ac85cf93428566cfbac89e7b6) (tagged) |
+| Demo plan 1 "0xTu Alpha Weekly" — 0.25 USDT/week | [`0x17e1ff95…0761`](https://celoscan.io/tx/0x17e1ff95a9a34878858327bfeb22e303f370ea46293aea3dcbec2f4dc3fe0761) (tagged) |
+
+Every transaction Recurra sends or has a wallet send through `execute` carries the ERC-8021 tag
+`vn_brief_agent,celo_9eb672380885` (check any hash with `npm run verify:tx -- 0x…`). Known gap:
+`@altananetwork/sdk` 1.2.0 does not tag `grantSession` / `revokeSession`.
+
+Demo plans are owned by the agent wallet and pay out to the builder's wallet
+`0xd1AffC3b88E23bCBfF209b36267744f8e2035BFB`.
+
+## Costs for a subscriber
+
+- Altana KeyStore fee when a key is first granted: $0.50 per key, paid in CELO. A new wallet
+  registers two keys (≈ 19 CELO ≈ $1.1 at today's price); each further subscription is one key.
+  The checkout quotes the exact figure for the user's wallet before they sign.
+- A small relay fee in CELO for the checkout and for each charge.
 
 ## Run
-Everything is one Hono app deployed as Vercel Functions (`src/index.ts`), with Upstash Redis
-for state and a Vercel Cron at 01:00 UTC (`vercel.json`).
+
+One Hono app on Vercel Functions (`src/index.ts`), Upstash Redis, a Vercel Cron at 01:00 UTC.
+
 ```
-cp .env.example .env   # fill values (never commit .env)
+cp .env.example .env     # fill values (never commit .env)
 npm install
-npm test               # bundle check + integration test (fake Redis + fake seller, no mainnet)
-npm run build          # bundle src/web/client.ts -> public/app.js (commit it: Vercel serves public/ from the repo)
-npm run check:supported
-npm run dev            # local server (needs Upstash vars)
-npm run register8004   # ERC-8004 identity (dry run; add -- --send)
+npm test                 # bundle check + integration test (fake Redis + fake chain, no mainnet)
+npm run build            # bundle src/web/client -> public/app.js (commit it: Vercel serves public/ from the repo)
+npm run dev              # local server (needs the Upstash vars)
+npm run charge:once      # one charging pass, same guards as the cron
 npm run telegram:webhook
-npm run verify:tx -- 0x<hash>   # ERC-8021 tags, including inside relayed calls
+npm run verify:tx -- 0x<hash>
+
+cd contracts
+forge test                                   # unit tests + Celo mainnet fork tests
+forge test --match-contract RecurraBillingForkTest -vvv
+npm run deploy:billing                       # (from repo root) dry run; add -- --send
 ```

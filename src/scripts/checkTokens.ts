@@ -14,7 +14,6 @@ const pub = createPublicClient({ chain: celo, transport: http(cfg.rpc) });
 let bad = false;
 for (const [label, address, expected] of [
   ["USDT", cfg.usdt, TOKENS.USDT],
-  ["USDC", cfg.usdc, TOKENS.USDC],
 ] as const) {
   const [name, symbol, decimals] = await Promise.all(
     (["name", "symbol", "decimals"] as const).map((fn) => pub.readContract({ address, abi: erc20, functionName: fn })),

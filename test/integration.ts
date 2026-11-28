@@ -1,8 +1,11 @@
-// Integration test: fake Upstash REST + fake x402 seller. No mainnet tx, no money.
-// Covers the anti double-charge claims, cron/webhook auth, Telegram linking and onboarding guards.
-// The forged-session case does one free eth_call on Celo RPC.  Run: npm test
+// Integration test: fake Upstash REST + a fake chain that applies RecurraBilling's rules.
+// No mainnet transaction, no money. Run: npm test
+// Covers: subscription registration guards, the charger (due/paid/ended/revoked, grace -> paused,
+// resume, stale claims, parallel runs never pay twice), cron + webhook auth, Telegram linking,
+// dashboard data, pages and the agent card.
 import http from "node:http";
 import { generatePrivateKey } from "viem/accounts";
+import type { Address, Hex } from "viem";
 
 // ---------- fake Upstash REST ----------
 const kv = new Map<string, string>(), sets = new Map<string, Set<string>>(), lists = new Map<string, string[]>();
@@ -37,128 +40,227 @@ const upstash = http.createServer((req, res) => {
     res.setHeader("content-type", "application/json"); res.end(JSON.stringify(out));
   });
 });
-
-// ---------- fake seller (/brief) ----------
-let mode: "ok" | "503" = "503";
-let briefCalls = 0;
-const seller = http.createServer((req, res) => {
-  briefCalls++;
-  if (mode === "503") { res.statusCode = 503; return res.end("down"); }
-  const receipt = Buffer.from(JSON.stringify({ success: true, transaction: "0x" + "ab".repeat(32), network: "eip155:42220" })).toString("base64");
-  res.setHeader("payment-response", receipt); res.setHeader("content-type", "application/json");
-  res.end(JSON.stringify({ text: "brief!" }));
-});
-
 await new Promise<void>((r) => upstash.listen(8079, r));
-await new Promise<void>((r) => seller.listen(8078, r));
 Object.assign(process.env, {
   UPSTASH_REDIS_REST_URL: "http://localhost:8079", UPSTASH_REDIS_REST_TOKEN: "t",
-  SELLER_PUBLIC_URL: "http://localhost:8078", SELLER_PAY_TO: "0x000000000000000000000000000000000000dEaD",
-  CRON_SECRET: "test-cron-secret-1234567890", TELEGRAM_WEBHOOK_SECRET: "tg-secret-abcdefghijkl", TELEGRAM_BOT_TOKEN: "",
-  TELEGRAM_BOT_USERNAME: "vn_brief_bot",
+  PUBLIC_URL: "http://localhost:8078", CRON_SECRET: "test-cron-secret-1234567890",
+  TELEGRAM_WEBHOOK_SECRET: "tg-secret-abcdefghijkl", TELEGRAM_BOT_TOKEN: "", TELEGRAM_BOT_USERNAME: "recurra_bot",
+  SESSION_ENC_KEY: "11".repeat(32), CELO_ASSIGNED_CODE: "celo_9eb672380885", AGENT_ID: "10173", GRACE_DAYS: "3",
 });
 
-const { signerFromPrivateKey } = await import("@altananetwork/sdk");
+const { signerFromPrivateKey, deserializeSession, keyHashForSessionOrKey } = await import("@altananetwork/sdk");
 const store = await import("../src/lib/store.js");
-const { runDailyBatch } = await import("../src/agent/agent.js");
+const { setChain, ChainError } = await import("../src/lib/chain.js");
+const { periodIndex, periodStart, Period } = await import("../src/lib/billing.js");
+const { chargeOne, runChargeBatch, resume } = await import("../src/agent/charger.js");
 const { createApp } = await import("../src/service.js");
-const app = createApp();
+type Plan = import("../src/lib/billing.js").Plan;
 
+// ---------- fake chain: RecurraBilling's rules ----------
+const MERCHANT = "0x000000000000000000000000000000000000beef" as Address;
+const plans: Plan[] = [
+  { id: 0, owner: MERCHANT, payout: MERCHANT, price: 1_000_000n, period: Period.Month, active: true, name: "Alpha", description: "" },
+  { id: 1, owner: MERCHANT, payout: MERCHANT, price: 250_000n, period: Period.Week, active: true, name: "Alpha Weekly", description: "" },
+];
+type FSub = { subscriber: Address; planId: number; lastPaid: number; lastPeriod: number; cancelled: boolean; keyHash: Hex };
+const subs: FSub[] = [];
+const granted = new Set<string>(); // wallet|keyHash
+const funds = new Map<string, { balance: bigint; allowance: bigint }>();
+const receipts = new Map<string, { subscribed: any[]; charged: any[] }>();
+let clock = Date.now(); // ms, the fake chain's "now"
+let payCalls = 0;
+let payError: string | null = null;
+const tx = () => ("0x" + [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("")) as Hex;
+
+setChain({
+  async planCount() { return plans.length; },
+  async getPlan(id) { return plans[id]; },
+  async getSubscription(id) { return { ...subs[id] }; },
+  async usdtState(w) { return funds.get(w.toLowerCase()) ?? { balance: 0n, allowance: 0n }; },
+  async hasKey(w, k) { return granted.has(`${w.toLowerCase()}|${k.toLowerCase()}`); },
+  async billingEvents(h) { const r = receipts.get(h); if (!r) throw new ChainError("tx_failed", "no receipt"); return r; },
+  async pay(_session, id) {
+    payCalls++;
+    await new Promise((r) => setTimeout(r, 30)); // let parallel runs overlap
+    if (payError) throw new ChainError(payError, payError);
+    const s = subs[id], p = plans[s.planId];
+    const cur = periodIndex(p.period, Math.floor(clock / 1000));
+    if (s.cancelled) throw new ChainError("SubscriptionCancelled", "cancelled");
+    if (!granted.has(`${s.subscriber.toLowerCase()}|${s.keyHash.toLowerCase()}`)) throw new ChainError("call_not_permitted", "revoked");
+    if (cur <= s.lastPaid) throw new ChainError("AlreadyPaid", "AlreadyPaid");
+    if (cur > s.lastPeriod) throw new ChainError("SubscriptionEnded", "SubscriptionEnded");
+    const f = funds.get(s.subscriber.toLowerCase())!;
+    f.balance -= p.price; f.allowance -= p.price; s.lastPaid = cur;
+    const h = tx();
+    receipts.set(h, { subscribed: [], charged: [{ subId: id, planId: p.id, subscriber: s.subscriber, period: cur, amount: p.price }] });
+    return h;
+  },
+});
+
+/** What the checkout does on chain: a session key, then subscribe() charging the current period. */
+function onchainSubscribe(planId: number, periods: number, opts: { grant?: boolean } = {}) {
+  const sessionKey = generatePrivateKey();
+  const signer = signerFromPrivateKey(sessionKey);
+  const wallet = ("0x" + (subs.length + 1).toString(16).padStart(40, "a")) as Address;
+  const p = plans[planId];
+  const cur = periodIndex(p.period, Math.floor(clock / 1000));
+  const serializedSession = {
+    walletAddress: wallet, publicKey: signer.publicKey,
+    permissions: { calls: [{ to: "0x0000000000000000000000000000000000000b11", signature: "pay(uint256)" }], spend: [{ token: "0x48065fbBE25f71C9282ddf5e1cD6D6A887483D5e", limit: String(p.price), period: p.period === 0 ? "week" : "month" }] },
+    expiry: periodStart(p.period, cur + periods) + 86400,
+  } as any;
+  const keyHash = keyHashForSessionOrKey(deserializeSession(serializedSession, signer));
+  if (opts.grant !== false) granted.add(`${wallet.toLowerCase()}|${keyHash.toLowerCase()}`);
+  const subId = subs.length;
+  subs.push({ subscriber: wallet, planId, lastPaid: cur, lastPeriod: cur + periods - 1, cancelled: false, keyHash });
+  funds.set(wallet.toLowerCase(), { balance: 10_000_000n - p.price, allowance: p.price * BigInt(periods - 1) });
+  const h = tx();
+  receipts.set(h, {
+    subscribed: [{ subId, planId, subscriber: wallet, keyHash, firstPeriod: cur, lastPeriod: cur + periods - 1 }],
+    charged: [{ subId, planId, subscriber: wallet, period: cur, amount: p.price }],
+  });
+  return { subId, wallet, sessionKey, serializedSession, keyHash, txHash: h };
+}
+
+const app = createApp();
 let pass = 0, fail = 0;
 const check = (name: string, cond: boolean, extra: unknown = "") => { cond ? pass++ : fail++; console.log(`${cond ? "✅" : "❌"} ${name}`, cond ? "" : extra); };
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const post = (path: string, body: unknown, headers: Record<string, string> = {}) =>
+  app.request(path, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+const register = (s: ReturnType<typeof onchainSubscribe>, override: Record<string, unknown> = {}) =>
+  post("/api/subscriptions", { txHash: s.txHash, serializedSession: s.serializedSession, sessionPrivateKey: s.sessionKey, ...override });
+const nextPeriodMs = (p: Plan, ms: number) => (periodStart(p.period, periodIndex(p.period, Math.floor(ms / 1000)) + 1) + 3600) * 1000;
 
-async function mkUser(id: string, opts: { chat?: string; expired?: boolean }) {
-  const key = generatePrivateKey();
-  const signer = signerFromPrivateKey(key);
-  await store.saveUser({
-    id, walletAddress: "0x" + id.padStart(40, "1"),
-    serializedSession: {
-      walletAddress: ("0x" + id.padStart(40, "1")) as `0x${string}`, publicKey: signer.publicKey,
-      permissions: { spend: [{ token: "0x48065fbBE25f71C9282ddf5e1cD6D6A887483D5e", limit: "50000", period: "day" }] },
-      expiry: Math.floor(Date.now() / 1000) + (opts.expired ? -10 : 86400),
-    } as any,
-    encSessionKey: store.encrypt(key), telegramChatId: opts.chat, createdAt: Date.now(),
-  });
-}
-const day = store.utcDay();
+// ---------- registration guards ----------
+const a = onchainSubscribe(1, 4);
+check("register: empty body -> 400", (await post("/api/subscriptions", {})).status === 400);
+check("register: key does not match session -> 400", (await register(a, { sessionPrivateKey: generatePrivateKey() })).status === 400);
+check("register: unknown tx -> 400", (await register(a, { txHash: tx() })).status === 400);
+const notGranted = onchainSubscribe(1, 4, { grant: false });
+check("register: key not granted on chain -> 400", (await register(notGranted)).status === 400);
+const other = onchainSubscribe(1, 4);
+check("register: someone else's subscribe tx -> 400", (await register(a, { txHash: other.txHash })).status === 400);
+const r1 = await register(a);
+const j1 = (await r1.json()) as any;
+check("register: valid -> 200 + created + telegram link", r1.status === 200 && j1.created === true && j1.subId === a.subId && /t\.me\/recurra_bot\?start=/.test(j1.telegramLink), j1);
+const r2 = (await (await register(a)).json()) as any;
+check("register: second POST is idempotent", r2.created === false);
+check("register: first charge logged once", (await store.chargesOfSub(a.subId)).length === 1);
 
-// --- daily batch: claim lifecycle ---
-await mkUser("a1", {});                       // no telegram   -> failed (no_telegram), no payment attempt
-await mkUser("b2", { chat: "111", expired: true }); // expired -> failed (session_expired)
-await mkUser("c3", { chat: "222" });          // seller 503 -> transient -> claim released
-let r = await runDailyBatch({ budgetMs: 60_000, perUserReserveMs: 1000, day });
-let claims = await store.getClaims(day, ["a1", "b2", "c3"]);
-check("run1 processed 3", r.processed === 3, r);
-check("a1 failed no_telegram", claims[0]?.state === "failed" && claims[0]?.code === "no_telegram", claims[0]);
-check("b2 failed session_expired", claims[1]?.state === "failed" && claims[1]?.code === "session_expired", claims[1]);
-check("c3 transient -> claim released", claims[2] === null, claims[2]);
-check("seller hit once (only c3 reached payment)", briefCalls === 1, briefCalls);
+// ---------- charger ----------
+const plan1 = plans[1];
+const recA = (await store.getSub(a.subId))!;
+check("charge: already paid this period -> skipped, no pay call", (await chargeOne(recA, clock)).kind === "skipped" && payCalls === 0);
 
-mode = "ok";
-r = await runDailyBatch({ budgetMs: 60_000, perUserReserveMs: 1000, day });
-claims = await store.getClaims(day, ["a1", "b2", "c3"]);
-check("run2 retried only c3", r.processed === 1, r);
-check("c3 ok with tx hash", claims[2]?.state === "ok" && claims[2]?.txHash === "0x" + "ab".repeat(32), claims[2]);
-const runsC = await store.getRuns("c3");
-check("c3 run log: newest ok, older transient fail", runsC[0]?.ok === true && runsC[1]?.code === "http_503", runsC);
+clock = nextPeriodMs(plan1, clock);
+const out = await chargeOne((await store.getSub(a.subId))!, clock);
+check("charge: next week -> charged", out.kind === "charged" && payCalls === 1, out);
+check("charge: logged for subscriber + merchant", (await store.chargesOfSub(a.subId)).length === 2 && (await store.chargesOfPlan(1)).length === 2);
+const again = await chargeOne((await store.getSub(a.subId))!, clock);
+check("charge: same week again -> skipped, no pay call", again.kind === "skipped" && payCalls === 1, again);
 
-const before = briefCalls;
-r = await runDailyBatch({ budgetMs: 60_000, perUserReserveMs: 1000, day });
-check("run3 pays nobody (all claimed today)", r.processed === 0 && briefCalls === before, { r, briefCalls });
+// parallel runs in a new period: exactly one pay
+clock = nextPeriodMs(plan1, clock);
+const before = payCalls;
+await Promise.all([runChargeBatch({ budgetMs: 60_000, perSubReserveMs: 0, nowMs: clock }), runChargeBatch({ budgetMs: 60_000, perSubReserveMs: 0, nowMs: clock })]);
+check("charge: two overlapping runs pay once", payCalls - before === 1 && subs[a.subId].lastPaid === periodIndex(Period.Week, Math.floor(clock / 1000)), payCalls - before);
 
-// --- concurrency: duplicate cron deliveries racing ---
-for (const id of ["d4", "e5", "f6", "g7"]) await mkUser(id, { chat: "3" + id });
-const b2 = briefCalls;
-const [x, y] = await Promise.all([runDailyBatch({ budgetMs: 60_000, perUserReserveMs: 1000, day }), runDailyBatch({ budgetMs: 60_000, perUserReserveMs: 1000, day })]);
-check("parallel runs pay each new user exactly once", x.processed + y.processed === 4 && briefCalls - b2 === 4, { x, y, calls: briefCalls - b2 });
+// stale pending claim (function died mid-send) on an unpaid period is retried
+clock = nextPeriodMs(plan1, clock);
+const curA = periodIndex(Period.Week, Math.floor(clock / 1000));
+await store.redis().set(`rc:claim:${a.subId}:${curA}`, { state: "pending", at: Date.now() - 20 * 60_000 });
+const st = await chargeOne((await store.getSub(a.subId))!, clock);
+check("charge: stale pending + unpaid on chain -> retried and charged", st.kind === "charged", st);
+const fresh = onchainSubscribe(1, 4);
+await register(fresh);
+clock = nextPeriodMs(plan1, clock);
+await store.redis().set(`rc:claim:${fresh.subId}:${periodIndex(Period.Week, Math.floor(clock / 1000))}`, { state: "pending", at: Date.now() });
+check("charge: fresh pending claim -> not touched", (await chargeOne((await store.getSub(fresh.subId))!, clock)).kind === "skipped");
 
-// --- budget: stops starting users, reports remaining ---
-for (const id of ["h8", "i9"]) await mkUser(id, { chat: "4" + id });
-r = await runDailyBatch({ budgetMs: 1000, perUserReserveMs: 5000, day });
-check("tiny budget -> 0 processed, 2 remaining", r.processed === 0 && r.remaining === 2, r);
+// ended after the agreed periods (a: 4 periods, all paid now)
+clock = nextPeriodMs(plan1, clock);
+const ended = await chargeOne((await store.getSub(a.subId))!, clock);
+check("charge: after last period -> ended", ended.kind === "skipped" && (await store.getSub(a.subId))!.status === "ended", ended);
 
-// --- stale pending is never retried ---
-await store.settleClaim(day, "h8", { state: "pending", at: Date.now() - 3600_000 });
-r = await runDailyBatch({ budgetMs: 60_000, perUserReserveMs: 1000, day });
-const ch8 = (await store.getClaims(day, ["h8"]))[0];
-check("stale pending h8 untouched; i9 paid", r.processed === 1 && ch8?.state === "pending", { r, ch8 });
+// revoked key -> cancelled without sending
+const b = onchainSubscribe(0, 12);
+await register(b);
+granted.delete(`${b.wallet.toLowerCase()}|${b.keyHash.toLowerCase()}`);
+const pc = payCalls;
+const rv = await chargeOne((await store.getSub(b.subId))!, nextPeriodMs(plans[0], clock));
+check("charge: revoked key -> cancelled, no pay call", rv.kind === "skipped" && (await store.getSub(b.subId))!.status === "cancelled" && payCalls === pc, rv);
 
-// --- cron route auth + status ---
-const req = (path: string, init?: RequestInit) => app.fetch(new Request("http://x" + path, init));
-check("cron without auth -> 401", (await req("/api/cron/daily")).status === 401);
-check("cron wrong secret -> 401", (await req("/api/cron/daily", { headers: { authorization: "Bearer nope" } })).status === 401);
+// insufficient funds -> grace (daily retry) -> paused after GRACE_DAYS -> resume
+const c = onchainSubscribe(0, 12);
+await register(c);
+funds.get(c.wallet.toLowerCase())!.balance = 0n;
+let t0 = nextPeriodMs(plans[0], clock);
+const f1 = await chargeOne((await store.getSub(c.subId))!, t0);
+const s1 = (await store.getSub(c.subId))!;
+check("dunning: no USDT -> grace, claim released", f1.kind === "failed" && f1.code === "insufficient_funds" && s1.status === "grace" && !(await store.getClaim(c.subId, s1.failingPeriod!)), f1);
+await chargeOne(s1, t0 + 86_400_000);
+check("dunning: day 2 still grace", (await store.getSub(c.subId))!.status === "grace");
+await chargeOne((await store.getSub(c.subId))!, t0 + 3 * 86_400_000 + 1);
+const s3 = (await store.getSub(c.subId))!;
+check("dunning: after 3 days -> paused", s3.status === "paused");
+const pc2 = payCalls;
+await chargeOne(s3, t0 + 4 * 86_400_000);
+check("dunning: paused -> not retried", payCalls === pc2);
+funds.get(c.wallet.toLowerCase())!.balance = 5_000_000n;
+await resume(s3);
+clock = t0 + 4 * 86_400_000; // the fake chain's time follows the run's time
+const rs = await chargeOne((await store.getSub(c.subId))!, clock);
+check("dunning: resume after top-up -> charged", rs.kind === "charged", rs);
+
+// contract says AlreadyPaid (e.g. a charge from an earlier run landed late) -> settled, not a failure
+const d = onchainSubscribe(1, 4);
+await register(d);
+const td = nextPeriodMs(plan1, clock);
+subs[d.subId].lastPaid = periodIndex(Period.Week, Math.floor(td / 1000)) - 1; // chain read says unpaid...
+payError = "AlreadyPaid"; // ...but the send finds it paid
+const ap = await chargeOne((await store.getSub(d.subId))!, td);
+payError = null;
+check("charge: AlreadyPaid from contract -> skipped, status stays active", ap.kind === "skipped" && (await store.getSub(d.subId))!.status === "active", ap);
+
+// time budget
+// budget minus the per-subscription reserve is below zero: the run must not start any subscription
+const tiny = await runChargeBatch({ budgetMs: 1, perSubReserveMs: 1_000, nowMs: clock });
+check("batch: tiny budget -> nothing processed, all remaining", tiny.processed === 0 && tiny.remaining > 0, tiny);
+
+// ---------- API views ----------
+const wv = (await (await app.request(`/api/wallet/${c.wallet}`)).json()) as any;
+check("wallet view: subscriber sees its subscription", wv.subscriptions.length === 1 && wv.subscriptions[0].plan.name === "Alpha" && wv.subscriptions[0].sessionPublicKey);
+const mv = (await (await app.request(`/api/wallet/${MERCHANT}`)).json()) as any;
+check("wallet view: merchant sees plans, subscribers, payments", mv.merchant.plans.length === 2 && mv.merchant.activeSubscribers >= 2 && mv.merchant.recent.length > 0, mv.merchant);
+check("plans API lists plans", ((await (await app.request("/api/plans")).json()) as any).plans.length === 2);
+check("plan API: unknown -> 404", (await app.request("/api/plans/99")).status === 404);
+
+// ---------- cron + webhook auth ----------
 const auth = { authorization: "Bearer test-cron-secret-1234567890" };
-check("cron right secret -> 202", (await req("/api/cron/daily", { headers: auth })).status === 202);
-check("cron bad day param -> 400", (await req("/api/cron/daily?day=xx", { headers: auth })).status === 400);
-await sleep(500);
-const st = (await (await req("/api/cron/status", { headers: auth })).json()) as any;
-check("status shows stale_pending=1", st.stale_pending === 1 && st.total === 9, st);
+check("cron without auth -> 401", (await app.request("/api/cron/daily")).status === 401);
+check("cron wrong secret -> 401", (await app.request("/api/cron/daily", { headers: { authorization: "Bearer nope-nope-nope-nope" } })).status === 401);
+check("cron bad params -> 400", (await app.request("/api/cron/daily?hop=99", { headers: auth })).status === 400);
+check("cron right secret -> 202", (await app.request("/api/cron/daily?after=999", { headers: auth })).status === 202);
+const cs = (await (await app.request("/api/cron/status", { headers: auth })).json()) as any;
+check("cron status lists subscriptions", cs.total >= 5 && cs.paused === 0 && cs.ended === 1, cs);
 
-// --- telegram webhook ---
-const tg = (text: string, secret = "tg-secret-abcdefghijkl", chat = 999) =>
-  req("/api/telegram", { method: "POST", headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": secret }, body: JSON.stringify({ message: { chat: { id: chat, type: "private" }, text } }) });
-check("webhook wrong secret -> 401", (await tg("/start", "bad-secret-xxxxxxxxxxxx")).status === 401);
-const code = await store.createLinkCode("a1");
-check("webhook /start <code> -> 200", (await tg(`/start ${code}`)).status === 200);
-await sleep(300);
-check("chat 999 linked to a1", (await store.userIdForChat("999")) === "a1" && (await store.getUser("a1"))?.telegramChatId === "999");
+const tg = (body: unknown, secret = "tg-secret-abcdefghijkl") => post("/api/telegram", body, { "x-telegram-bot-api-secret-token": secret });
+check("webhook wrong secret -> 401", (await tg({}, "wrong-secret-zzzzzzzz")).status === 401);
+const code = await store.createLinkCode(c.wallet);
+check("webhook /start <code> -> 200", (await tg({ message: { chat: { id: 4242, type: "private" }, text: `/start ${code}` } })).status === 200);
+await new Promise((r) => setTimeout(r, 100));
+check("chat linked to wallet", (await store.walletOfChat("4242")) === c.wallet.toLowerCase());
 check("link code is one-time", (await store.consumeLinkCode(code)) === null);
-const b3 = briefCalls;
-await tg("/brief"); await sleep(300); await tg("/brief"); await sleep(300);
-check("/brief twice in 10 min -> paid once", briefCalls - b3 === 1, briefCalls - b3);
 
-// --- onboarding guards ---
-const ob = (body: object) => req("/api/onboard", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-check("onboard empty -> 400", (await ob({})).status === 400);
-const k = generatePrivateKey(), s = signerFromPrivateKey(k), w = "0x2222222222222222222222222222222222222222";
-const fake = { walletAddress: w, publicKey: s.publicKey, permissions: {}, expiry: Math.floor(Date.now() / 1000) + 3600 };
-const other = signerFromPrivateKey(generatePrivateKey());
-check("onboard key/session mismatch -> 400", (await (await ob({ serializedSession: { ...fake, publicKey: other.publicKey }, sessionPrivateKey: k, walletAddress: w })).json() as any).error === "session key does not match session");
-const forged = await ob({ serializedSession: fake, sessionPrivateKey: k, walletAddress: w });
-const forgedBody = (await forged.json()) as any;
-check("onboard forged session (not granted on Celo) -> 400", forged.status === 400 && forgedBody.error === "session key is not granted on-chain", forgedBody);
+// ---------- pages + agent card ----------
+const home = await (await app.request("/")).text();
+check("landing renders", home.includes("Recurra") && home.includes('data-page="landing"') && home.includes("10173"));
+check("app shell renders", (await (await app.request("/app")).text()).includes('data-page="app"'));
+check("checkout renders", (await (await app.request("/s/1")).text()).includes('data-plan="1"'));
+check("checkout bad id -> 404", (await app.request("/s/x")).status === 404);
+const card = (await (await app.request("/.well-known/agent-card.json")).json()) as any;
+check("agent card: Recurra + agentId 10173", card.name === "Recurra" && card.registrations[0]?.agentId === 10173);
 
 console.log(`\n${pass} passed, ${fail} failed`);
-upstash.close(); seller.close();
+upstash.close();
 process.exit(fail ? 1 : 0);

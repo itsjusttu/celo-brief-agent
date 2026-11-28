@@ -5,7 +5,7 @@ import { build } from "esbuild";
 import { readFileSync } from "node:fs";
 
 const r = await build({
-  entryPoints: ["src/web/client.ts"],
+  entryPoints: ["src/web/client/main.ts"],
   bundle: true, format: "esm", platform: "browser", target: "es2022", minify: true, legalComments: "none",
   write: false, outfile: "public/app.js", logLevel: "silent",
 });
@@ -15,4 +15,4 @@ if (fresh !== committed) {
   console.error("❌ public/app.js is stale: run `npm run build` and commit it");
   process.exit(1);
 }
-console.log("✅ public/app.js matches src/web/client.ts");
+console.log("✅ public/app.js matches src/web/client/main.ts");

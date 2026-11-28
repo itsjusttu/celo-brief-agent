@@ -1,16 +1,17 @@
 // Telegram webhook: POST /api/telegram
-//   /start <code>  -> links this chat to the user who just onboarded (deep link from the web page)
-//   /start         -> explains how to sign up
-//   /brief         -> on-demand paid brief (still within the on-chain cap; max 1 per 10 min)
+//   /start <code>  -> links this chat to the wallet that asked for the link (deep link from the app)
+//   /start         -> explains how to use Recurra
+//   /status        -> this wallet's subscriptions and next charges
 // Telegram retries any non-2xx answer, so we verify the secret, answer 200 at once and do the
-// slow part (x402 payment) in the background.
+// rest in the background.
 import { Hono } from "hono";
 import { timingSafeEqual } from "node:crypto";
 import { cfg } from "../lib/config.js";
 import { background } from "../lib/background.js";
 import { sendTelegram } from "../lib/telegram.js";
-import { consumeLinkCode, getUser, saveUser, userIdForChat, claimOnDemand } from "../lib/store.js";
-import { payAndDeliver, recordOutcome } from "../agent/agent.js";
+import { consumeLinkCode, bindChat, walletOfChat, getSubs, subIdsOfWallet } from "../lib/store.js";
+import { chain } from "../lib/chain.js";
+import { formatUsdt, periodName } from "../lib/billing.js";
 
 type Update = { message?: { chat: { id: number; type: string }; text?: string } };
 
@@ -31,30 +32,32 @@ export function createTelegramApp() {
     if (!msg?.text || msg.chat.type !== "private") return c.json({ ok: true }); // ignore groups / non-text
     const chatId = String(msg.chat.id);
     const [cmd, arg] = msg.text.trim().split(/\s+/, 2);
-    const onboarding = `${cfg.publicUrl()}/`;
+    const appUrl = `${cfg.publicUrl()}/app`;
 
     background(`telegram ${cmd}`, async () => {
       if (cmd === "/start") {
         if (arg && /^[A-Za-z0-9_-]{8,64}$/.test(arg)) {
-          const id = await consumeLinkCode(arg);
-          const u = id ? await getUser(id) : null;
-          if (!u) return sendTelegram(chatId, `Link hết hạn hoặc không hợp lệ. Mở lại trang: ${onboarding}\nThis link expired — open the page again.`);
-          await saveUser({ ...u, telegramChatId: chatId });
-          return sendTelegram(chatId, "✅ Đã kết nối! Bản tin sẽ đến lúc ~8h sáng (giờ VN) mỗi ngày. Gõ /brief để nhận ngay.\nConnected! Your brief arrives every morning. Send /brief to get one now.");
+          const wallet = await consumeLinkCode(arg);
+          if (!wallet) return sendTelegram(chatId, `This link expired or was already used. Open the app again: ${appUrl}`);
+          await bindChat(wallet, chatId);
+          return sendTelegram(chatId, `✅ Connected to ${wallet.slice(0, 8)}…\nYou'll get a message for every charge, failed payment and new subscriber. Send /status any time.`);
         }
-        return sendTelegram(chatId, `👋 Đăng ký tại / Sign up at: ${onboarding}`);
+        return sendTelegram(chatId, `👋 Recurra: USDT subscriptions on Celo, collected by an agent under a cap you set.\nOpen the app and connect Telegram from Profile: ${appUrl}`);
       }
-      if (cmd === "/brief") {
-        const id = await userIdForChat(chatId);
-        const u = id ? await getUser(id) : null;
-        if (!u) return sendTelegram(chatId, `Bạn chưa đăng ký. / Not signed up yet: ${onboarding}`);
-        if (!(await claimOnDemand(u.id))) return sendTelegram(chatId, "⏳ Vừa gửi bản tin rồi, thử lại sau 10 phút. / Please wait 10 minutes between briefs.");
-        const r = await payAndDeliver(u);
-        await recordOutcome(u, r, false);
-        if (!r.ok && r.code !== "no_telegram") await sendTelegram(chatId, `⚠️ Không lấy được bản tin (${r.code}). / Couldn't fetch the brief (${r.code}).`).catch(() => {});
-        return;
+      if (cmd === "/status") {
+        const wallet = await walletOfChat(chatId);
+        if (!wallet) return sendTelegram(chatId, `No wallet connected yet. Connect it from Profile: ${appUrl}`);
+        const subs = await getSubs(await subIdsOfWallet(wallet));
+        if (subs.length === 0) return sendTelegram(chatId, `No subscriptions yet for ${wallet.slice(0, 8)}…`);
+        const lines = await Promise.all(
+          subs.map(async (s) => {
+            const p = await chain().getPlan(s.planId);
+            return `• ${p.name}: ${formatUsdt(p.price)} USDT/${periodName(p.period)} — ${s.status}`;
+          }),
+        );
+        return sendTelegram(chatId, `Your subscriptions:\n${lines.join("\n")}\n\nManage them: ${appUrl}#subscriptions`);
       }
-      return sendTelegram(chatId, "Lệnh / Commands: /brief");
+      return sendTelegram(chatId, "Commands: /status");
     });
     return c.json({ ok: true });
   });

@@ -6,17 +6,16 @@
   "description": "Agent that pays for a daily crypto brief over x402 from a user's Altana smart agentic wallet on Celo, and delivers it to Telegram.",
   "scripts": {
     "dev": "tsx src/dev.ts",
-    "agent:once": "tsx src/agent/runner.ts",
     "telegram:webhook": "tsx src/scripts/setTelegramWebhook.ts",
     "register8004": "tsx src/scripts/register8004.ts",
-    "check:supported": "tsx src/scripts/checkSupported.ts",
     "check:tokens": "tsx src/scripts/checkTokens.ts",
     "verify:tx": "tsx src/scripts/verifyTx.ts",
     "typecheck": "tsc --noEmit",
     "test": "tsx src/scripts/checkBundle.ts && tsx test/integration.ts",
-    "build": "esbuild src/web/client.ts --bundle --format=esm --platform=browser --target=es2022 --minify --legal-comments=none --outfile=public/app.js",
+    "build": "esbuild src/web/client/main.ts --bundle --format=esm --platform=browser --target=es2022 --minify --legal-comments=none --outfile=public/app.js",
     "check:bundle": "tsx src/scripts/checkBundle.ts",
-    "deploy:billing": "tsx src/scripts/deployBilling.ts"
+    "deploy:billing": "tsx src/scripts/deployBilling.ts",
+    "charge:once": "tsx src/scripts/chargeOnce.ts"
   },
   "dependencies": {
     "@altananetwork/sdk": "^1.2.0",
@@ -24,9 +23,6 @@
     "@hono/node-server": "^1.13.0",
     "@upstash/redis": "^1.41.1",
     "@vercel/functions": "^3.11.3",
-    "@x402/core": "2.32.0",
-    "@x402/evm": "2.32.0",
-    "@x402/hono": "2.32.0",
     "dotenv": "^16.4.5",
     "hono": "^4.6.0",
     "viem": "^2.58.4"
