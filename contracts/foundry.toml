@@ -1,0 +1,14 @@
+[profile.default]
+src = "src"
+test = "test"
+out = "out"
+libs = ["lib"]
+solc_version = "0.8.28"
+evm_version = "prague"      # Celo mainnet runs EIP-7702 accounts (Altana); tests attach 7702 delegations
+optimizer = true
+optimizer_runs = 200
+bytecode_hash = "none"      # deterministic runtime bytecode for source verification
+cbor_metadata = false
+
+[rpc_endpoints]
+celo = "https://forno.celo.org"

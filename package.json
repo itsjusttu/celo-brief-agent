@@ -15,7 +15,8 @@
     "typecheck": "tsc --noEmit",
     "test": "tsx src/scripts/checkBundle.ts && tsx test/integration.ts",
     "build": "esbuild src/web/client.ts --bundle --format=esm --platform=browser --target=es2022 --minify --legal-comments=none --outfile=public/app.js",
-    "check:bundle": "tsx src/scripts/checkBundle.ts"
+    "check:bundle": "tsx src/scripts/checkBundle.ts",
+    "deploy:billing": "tsx src/scripts/deployBilling.ts"
   },
   "dependencies": {
     "@altananetwork/sdk": "^1.2.0",

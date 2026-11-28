@@ -10,3 +10,5 @@ data
 *.pem
 *.key
 .claude/settings.local.json
+contracts/out
+contracts/cache
