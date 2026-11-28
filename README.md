@@ -17,8 +17,8 @@ demo checkout: [/s/1](https://recurra.pro/s/1) (0.25 USDT/week) ·
 [/s/0](https://recurra.pro/s/0) (1 USDT/month)
 
 The same deployment also answers on the original host `celo-brief-agent.vercel.app` (no redirect):
-the ERC-8004 agent card URI registered on chain points there, and passkeys are bound to the domain
-they were created on, so wallets created there keep working there.
+passkeys are bound to the domain they were created on, so wallets created there keep working there,
+and it serves the same agent card the ERC-8004 record pointed to before it moved to `recurra.pro`.
 
 ```
  subscriber (passkey = admin)                          Celo mainnet
@@ -71,7 +71,8 @@ own `startOfSpendPeriod` (fuzzed 2000–2200) and month ends / leap day work und
 
 | What | Transaction / address |
 |---|---|
-| ERC-8004 identity, **agentId 10173** | [`0x450f8927…7fdacf`](https://celoscan.io/tx/0x450f8927e568ec8c3fba194403351e626f465c2b869cf9c6b228841e937fdacf) — owner = agent wallet `0x4De2308D558E01B0Aa1b5371A4d0b26D2e2988d1`, `tokenURI` = the agent card |
+| ERC-8004 identity, **agentId 10173** | [`0x450f8927…7fdacf`](https://celoscan.io/tx/0x450f8927e568ec8c3fba194403351e626f465c2b869cf9c6b228841e937fdacf) — owner = agent wallet `0x4De2308D558E01B0Aa1b5371A4d0b26D2e2988d1` |
+| ERC-8004 agent URI → `recurra.pro` | [`0xf8170c27…6d76`](https://celoscan.io/tx/0xf8170c2780cfca93bd9a4e774aa3ead68f564ae5fc3498d6930569fb91b46d76) — `setAgentURI(10173, …)` (tagged); `tokenURI(10173)` = [`https://recurra.pro/.well-known/agent-card.json`](https://recurra.pro/.well-known/agent-card.json), read back from chain (was the `celo-brief-agent.vercel.app` card) |
 | **RecurraBilling v2** (live) | [`0xb8F00170432a7C268e9f84AFbaC9c48025327822`](https://celoscan.io/address/0xb8F00170432a7C268e9f84AFbaC9c48025327822) — [Sourcify match](https://repo.sourcify.dev/42220/0xb8F00170432a7C268e9f84AFbaC9c48025327822); deploy tx [`0xaa33e58e…c002c9`](https://celoscan.io/tx/0xaa33e58e34bac7886905022e6e2361c4aba567721f458e580e52496ee1c002c9) (tagged) |
 | Demo plan 0 "0xTu Alpha" — 1 USDT/month | [`0xee394489…a27b`](https://celoscan.io/tx/0xee39448995a127033b0c2171ffe5fa281f0779cdce443bf7c27a046d7d5aa27b) (tagged) |
 | Demo plan 1 "0xTu Alpha Weekly" — 0.25 USDT/week | [`0x494f915b…93c6`](https://celoscan.io/tx/0x494f915b196db7cc2a5bc4d01a219983e4c058fe31fb11a16084953ced5f93c6) (tagged) |

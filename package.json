@@ -15,7 +15,8 @@
     "build": "esbuild src/web/client/main.ts --bundle --format=esm --platform=browser --target=es2022 --minify --legal-comments=none --outfile=public/app.js",
     "check:bundle": "tsx src/scripts/checkBundle.ts",
     "deploy:billing": "tsx src/scripts/deployBilling.ts",
-    "charge:once": "tsx src/scripts/chargeOnce.ts"
+    "charge:once": "tsx src/scripts/chargeOnce.ts",
+    "set:agent-uri": "tsx src/scripts/setAgentUri.ts"
   },
   "dependencies": {
     "@altananetwork/sdk": "^1.2.0",
