@@ -68,9 +68,13 @@ export function onboardingPage(c: PageCfg): string {
     <p>Địa chỉ ví / Wallet address:</p>
     <div class="row"><code id="addr"></code><button id="copy" class="ghost">Copy</button></div>
     <p class="muted">Số dư / Balance: <span id="bal">…</span> <button id="refresh" class="ghost" style="min-height:0;padding:2px 8px">↻</button> · <a id="addr-link" target="_blank" rel="noopener">celoscan</a></p>
-    <p>Nạp khoảng <b>0.3 USDT</b> và một ít <b>CELO</b> trên <b>mạng Celo</b>, từ sàn hoặc ví <b>của chính bạn</b>.<br>
-    <span class="muted">Send about 0.3 USDT and a little CELO on the Celo network, from your own exchange account or wallet.</span></p>
-    <p class="muted warn">Mỗi bản tin tốn ${escapeHtml(c.priceUsd)} USDT. / Each brief costs ${escapeHtml(c.priceUsd)} USDT.</p>
+    <p>Nạp trên <b>mạng Celo</b>, từ sàn hoặc ví <b>của chính bạn</b>:</p>
+    <ul>
+      <li><b>~20 CELO</b> (≈ $1.1): phí đăng ký KeyStore của Altana, $0.50 cho mỗi key. Ví mới đăng ký 2 key (key chính + session key). Phí này <b>chỉ trả được bằng CELO</b>, và số CELO thay đổi theo giá CELO.</li>
+      <li><b>0.3 USDT</b>: tiền trả bản tin (${escapeHtml(c.priceUsd)} USDT/bản tin).</li>
+    </ul>
+    <p class="muted">Fund on the Celo network from your own exchange or wallet: about 20 CELO (≈ $1.1) for Altana's KeyStore registration fee ($0.50 per key, two keys for a new wallet, payable in CELO only), plus 0.3 USDT for the briefs (${escapeHtml(c.priceUsd)} USDT each).</p>
+    <div id="need" class="status hidden" aria-live="polite"></div>
   </section>
 
   <section id="step-grant" class="hidden">

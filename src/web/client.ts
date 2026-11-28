@@ -29,6 +29,13 @@ let sess = load<SavedSession>("vnb:session");
 let signer: Signer | null = saved ? signerFromPasskey(saved.credential) : null;
 const wallet = (): Wallet => ({ address: saved!.address });
 
+// Same permissions for the live quote and the real grant.
+const permissionsFor = (capBaseUnits: bigint) => ({
+  // x402 payments are signatures, not calls — the call allowlist stays this tight.
+  calls: [{ to: cfg.usdt, signature: "transfer(address,uint256)" }],
+  spend: [{ token: cfg.usdt, limit: capBaseUnits, period: "day" as const }],
+});
+
 // ---------- dom helpers ----------
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const show = (id: string, on: boolean) => $(id).classList.toggle("hidden", !on);
@@ -41,10 +48,18 @@ function status(id: string, text: string, kind: "info" | "ok" | "err" = "info") 
   el.className = `status ${kind}`;
   show(id, !!text);
 }
+/** "…needs about 18.936133 CELO, you have 0 CELO…" -> numbers, from the SDK/relay's shortfall sentence. */
+function celoShortfall(text: string): { need: string; have: string } | null {
+  const m = /needs about ([\d.]+) CELO, you have ([\d.]+) CELO/i.exec(text);
+  return m ? { need: Number(m[1]).toFixed(2), have: Number(m[2]).toFixed(2) } : null;
+}
 function explain(e: unknown): string {
   const ae = altanaErrorOf(e);
   const msg = String((e as Error)?.message ?? e);
   if (/NotAllowedError|cancel|abort/i.test(msg)) return "Đã huỷ passkey. / Passkey prompt was cancelled.";
+  const s = celoShortfall(msg);
+  if (s)
+    return `Chưa đủ CELO cho phí đăng ký KeyStore của Altana: cần khoảng ${s.need} CELO, ví đang có ${s.have} CELO. Nạp thêm CELO rồi thử lại. / Not enough CELO for Altana's KeyStore registration fee: needs about ${s.need} CELO, the wallet has ${s.have}.`;
   return ae ? `${ae.code}: ${msg}` : msg;
 }
 async function busy(btn: HTMLButtonElement, work: () => Promise<void>) {
@@ -64,6 +79,42 @@ async function refreshBalances() {
     $("bal").textContent = `${formatUnits(usdt, 6)} USDT · ${Number(formatUnits(celo, 18)).toFixed(4)} CELO`;
   } catch {
     $("bal").textContent = "không đọc được số dư / couldn't read balance";
+  }
+  void refreshNeed();
+}
+
+/**
+ * Live price of the grant for THIS wallet (read-only quote, nothing is signed): the KeyStore
+ * registration fee is oracle-priced in USD ($0.50 per key) and paid in CELO only, so the CELO
+ * figure moves with the CELO price. A new wallet registers two keys (root + session).
+ */
+async function refreshNeed() {
+  if (!saved || !signer || (sess && sess.expiry * 1000 > Date.now())) return;
+  const el = $("need");
+  el.className = "status";
+  el.textContent = "Đang tính phí cấp quyền… / Pricing the grant…";
+  show("need", true);
+  try {
+    const q = await client.quoteGrantSession({
+      wallet: wallet(),
+      signer,
+      sessionSigner: signerFromPrivateKey(generatePrivateKey()), // throwaway, quote only
+      permissions: permissionsFor(parseUnits("0.05", 6)),
+      expiry: Math.floor(Date.now() / 1000) + 14 * 86_400,
+      x402Tokens: [cfg.usdt],
+    });
+    const gap = q.lines.map((l) => (l.reason ? celoShortfall(l.reason) : null)).find(Boolean);
+    if (gap) {
+      el.className = "status err";
+      el.textContent = `Cần nạp trước khi cấp quyền: khoảng ${gap.need} CELO (ví đang có ${gap.have}). / Fund before granting: about ${gap.need} CELO (wallet has ${gap.have}).`;
+      return;
+    }
+    const celo = q.lines.reduce((s, l) => s + l.needed, 0n);
+    el.className = "status ok";
+    el.textContent = `✓ Đủ CELO để cấp quyền (cần khoảng ${Number(formatUnits(celo, 18)).toFixed(2)} CELO). / Enough CELO to grant.`;
+  } catch {
+    el.className = "status";
+    el.textContent = "Không tính được phí lúc này. Ví mới cần khoảng 20 CELO (~$1.1). / Couldn't price the grant now; a new wallet needs about 20 CELO.";
   }
 }
 
@@ -153,11 +204,7 @@ $<HTMLButtonElement>("grant").onclick = (ev) =>
         wallet: wallet(),
         signer,
         sessionSigner: signerFromPrivateKey(sessionKey),
-        permissions: {
-          // x402 payments are signatures, not calls — the call allowlist stays this tight.
-          calls: [{ to: cfg.usdt, signature: "transfer(address,uint256)" }],
-          spend: [{ token: cfg.usdt, limit: parseUnits(capText, 6), period: "day" }],
-        },
+        permissions: permissionsFor(parseUnits(capText, 6)),
         expiry,
         x402Tokens: [cfg.usdt], // USDT->Permit2 approval + signature checkers, in the same intent
         onStatus: (s) => status("grant-status", `… ${s}`),
