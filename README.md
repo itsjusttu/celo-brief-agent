@@ -73,9 +73,22 @@ own `startOfSpendPeriod` (fuzzed 2000–2200) and month ends / leap day work und
 | Demo plan 1 "0xTu Alpha Weekly" — 0.25 USDT/week | [`0x494f915b…93c6`](https://celoscan.io/tx/0x494f915b196db7cc2a5bc4d01a219983e4c058fe31fb11a16084953ced5f93c6) (tagged) |
 | RecurraBilling v1 — **superseded**, no subscriptions | [`0xDb3Af71bF8Ab1b3d49B6f30cAEa769653f3C4008`](https://celoscan.io/address/0xDb3Af71bF8Ab1b3d49B6f30cAEa769653f3C4008) (source at commit `ffb36be`, Sourcify match). Replaced after an internal review: v2 adds `startNow` and input hardening, see [docs/CONTRACT.md](docs/CONTRACT.md). |
 
+### First subscription on v2 (builder's own end-to-end test, not independent traction)
+
+Wallet [`0x3F8D590356b424a5AA7E12ec8DF7617F394265a5`](https://celoscan.io/address/0x3F8D590356b424a5AA7E12ec8DF7617F394265a5)
+(Altana passkey wallet) subscribed to plan 1 "0xTu Alpha Weekly" with **Start next week** — read
+back from chain on 2026-11-29:
+
+| Step | Transaction | What the chain shows |
+|---|---|---|
+| Session grant | [`0xe0ca33fa…e375`](https://celoscan.io/tx/0xe0ca33faa53f611e26061c780104f6a65ceea8c2d8723350903b320f1fb0e375) | key `0xfbdbe889…fb26` (secp256k1, not super-admin, expires 2027-01-26 00:00 UTC); `canExecute(RecurraBilling.pay)` = true, `canExecute(USDT.transfer)` = false; spend caps: **USDT 0.25 / week**, CELO 1 / day (relay fees). No ERC-8021 tag (SDK gap, below). |
+| Subscribe | [`0x35cebaaa…d27c`](https://celoscan.io/tx/0x35cebaaae3128628ea8dfad88628f85b38a5ec52149ff31a8806e18e448ed27c) | passkey `execute`: USDT allowance 2 USDT (= 0.25 × 8) + `subscribe(1, 8, key, false)` → `Subscribed(subId 0, firstPeriod 2970, lastPeriod 2977)`: 8 weekly charges from Mon 2026-11-30 to the week ending 2027-01-24, nothing charged at sign-up. **Tagged** `altana,vn_brief_agent,celo_9eb672380885` (inside the relayed call). |
+| First automatic charge | _pending — Vercel Cron, Mon 2026-11-30 01:00–01:59 UTC_ | |
+
 Every transaction Recurra sends or has a wallet send through `execute` carries the ERC-8021 tag
-`vn_brief_agent,celo_9eb672380885` (check any hash with `npm run verify:tx -- 0x…`). Known gap:
-`@altananetwork/sdk` 1.2.0 does not tag `grantSession` / `revokeSession`.
+`vn_brief_agent,celo_9eb672380885` (check any hash with `npm run verify:tx -- 0x…`; for relayed
+calls the tag sits inside the inner call). Known gap: `@altananetwork/sdk` 1.2.0 does not tag
+`grantSession` / `revokeSession`.
 
 Demo plans are owned by the agent wallet and pay out to the builder's wallet
 `0xd1AffC3b88E23bCBfF209b36267744f8e2035BFB`.
