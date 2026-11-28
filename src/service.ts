@@ -7,7 +7,7 @@
 //   /.well-known/agent-card.json    ERC-8004 agent card (agentId 10173)
 //   /api/cron/daily, /api/cron/status   daily charging run (Vercel Cron, CRON_SECRET)
 //   /api/telegram                   Telegram webhook (TELEGRAM_WEBHOOK_SECRET)
-// Static files (public/: app.js, logo.svg) are served by the Vercel CDN.
+// Static files (public/: app.js, logo.png) are served by the Vercel CDN.
 import { Hono } from "hono";
 import { createApiApp } from "./routes/api.js";
 import { createAgentCardApp } from "./routes/agentCard.js";

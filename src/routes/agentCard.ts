@@ -12,7 +12,7 @@ export function createAgentCardApp() {
       name: "Recurra",
       description:
         "Recurring USDT payments on Celo. Recurra's agent charges each due billing period from the subscriber's own Altana smart wallet, under a session key that can only call RecurraBilling.pay, at most the plan price per period, until the agreed last period. The subscriber cancels by revoking the key in one transaction.",
-      image: `${base}/logo.svg`,
+      image: `${base}/logo.png`,
       services: [
         { name: "web", endpoint: `${base}/` },
         { name: "app", endpoint: `${base}/app` },

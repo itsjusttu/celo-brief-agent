@@ -9,7 +9,7 @@ import { createApp } from "./service.js";
 const port = Number(process.env.PORT || cfg.web.port);
 const app = new Hono();
 app.use("/app.js*", serveStatic({ root: "./public" }));
-app.use("/logo.svg", serveStatic({ root: "./public" }));
+app.use("/logo.png", serveStatic({ root: "./public" }));
 app.route("/", createApp());
 serve({ fetch: app.fetch, port });
 console.log(`dev on http://localhost:${port}  public ${cfg.publicUrl()}`);

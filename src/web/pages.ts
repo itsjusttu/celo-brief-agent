@@ -32,7 +32,7 @@ function shell(page: string, title: string, body: string, extraHead = ""): strin
 <meta name="theme-color" content="#0F1A14">
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(t("en", "hero.sub"))}">
-<link rel="icon" href="/logo.svg">
+<link rel="icon" href="/logo.png">
 ${extraHead}
 <style>${CSS}</style>
 </head>
@@ -46,7 +46,7 @@ ${body}
 
 const topBar = (cta: boolean) => `
 <header class="top"><div class="wrap">
-  <a class="brand" href="/"><img src="/logo.svg" alt="" width="32" height="32">Recurra</a>
+  <a class="brand" href="/"><img src="/logo.png" alt="" width="32" height="32">Recurra</a>
   <span class="sp"></span>
   <button class="lang" id="lang" type="button" aria-label="Language">VI</button>
   ${cta ? T("a", "nav.launch", 'class="btn sm" href="/app"') : ""}
