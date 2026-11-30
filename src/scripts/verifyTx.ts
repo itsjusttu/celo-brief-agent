@@ -24,12 +24,12 @@ for (let i = input.indexOf(marker); i !== -1; i = input.indexOf(marker, i + 1)) 
   if (decoded) found.push({ position: end === input.length ? "end of calldata" : "inner call", codes: decoded.codes });
 }
 
-const assigned = process.env.CELO_ASSIGNED_CODE ?? "";
+const assigned = process.env.CELO_ASSIGNED_CODE || "celo_9eb672380885"; // Recurra's code, so this works without a .env
 console.log(`tx ${hash}\n  from ${tx.from}\n  to   ${tx.to}`);
 if (found.length === 0) console.log("  ❌ no ERC-8021 tag found");
 for (const f of found) console.log(`  tag (${f.position}): ${f.codes.join(",")}`);
 const ok = found.some((f) => f.codes.includes(assigned));
-console.log(ok ? `  ✅ carries ${assigned}` : `  ❌ does NOT carry ${assigned || "CELO_ASSIGNED_CODE (unset)"}`);
+console.log(ok ? `  ✅ carries ${assigned}` : `  ❌ does NOT carry ${assigned}`);
 if (ok && !found.some((f) => f.position === "end of calldata"))
   console.log("  ℹ️  tag is inside a relayed call: paste this hash on the Loops Celo checklist (auto-scan won't find it).");
 process.exitCode = ok ? 0 : 1;
