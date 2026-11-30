@@ -1,9 +1,9 @@
-// Integration test: fake Upstash REST + a fake chain that applies RecurraBilling's rules.
-// No mainnet transaction, no money. Run: npm test
+// Integration test. Runs offline, with no secrets and no open ports: Redis (Upstash REST) and
+// Telegram are faked inside this process, any other network call fails the run, and the chain is a
+// fake that applies RecurraBilling's rules. No transaction, no money. Run: npm test
 // Covers: subscription registration guards, the charger (due/paid/ended/revoked, grace -> paused,
 // resume, stale claims, parallel runs never pay twice), cron + webhook auth, Telegram linking,
 // dashboard data, pages and the agent card.
-import http from "node:http";
 import { generatePrivateKey } from "viem/accounts";
 import type { Address, Hex } from "viem";
 
@@ -33,18 +33,29 @@ function run(cmd: string[]): unknown {
     default: throw new Error("fake upstash: unsupported " + C);
   }
 }
-const upstash = http.createServer((req, res) => {
-  let body = ""; req.on("data", (d) => (body += d)).on("end", () => {
-    const j = JSON.parse(body);
-    const out = req.url!.startsWith("/multi-exec") || req.url!.startsWith("/pipeline") ? j.map((c: string[]) => ({ result: run(c) })) : { result: run(j) };
-    res.setHeader("content-type", "application/json"); res.end(JSON.stringify(out));
-  });
-});
-await new Promise<void>((r) => upstash.listen(8079, r));
+
+// ---------- no network: every fetch() is answered here ----------
+const telegramSent: { chat_id: string; text: string }[] = [];
+const networkCalls: string[] = []; // anything that is neither the fake Redis nor the fake Telegram
+globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+  const url = new URL(input instanceof Request ? input.url : input);
+  const body = () => JSON.parse(String(init?.body));
+  if (url.origin === "https://redis.test") {
+    const j = body();
+    return Response.json(/^\/(multi-exec|pipeline)/.test(url.pathname) ? j.map((c: string[]) => ({ result: run(c) })) : { result: run(j) });
+  }
+  if (url.href === "https://api.telegram.org/bottest-token/sendMessage") {
+    telegramSent.push(body());
+    return Response.json({ ok: true });
+  }
+  networkCalls.push(url.href);
+  throw new TypeError(`network call in an offline test: ${url.href}`);
+}) as typeof fetch;
+
 Object.assign(process.env, {
-  UPSTASH_REDIS_REST_URL: "http://localhost:8079", UPSTASH_REDIS_REST_TOKEN: "t",
+  UPSTASH_REDIS_REST_URL: "https://redis.test", UPSTASH_REDIS_REST_TOKEN: "t",
   PUBLIC_URL: "http://localhost:8078", APP_URL: "http://app.localhost:8078", CRON_SECRET: "test-cron-secret-1234567890",
-  TELEGRAM_WEBHOOK_SECRET: "tg-secret-abcdefghijkl", TELEGRAM_BOT_TOKEN: "", TELEGRAM_BOT_USERNAME: "recurra_bot",
+  TELEGRAM_WEBHOOK_SECRET: "tg-secret-abcdefghijkl", TELEGRAM_BOT_TOKEN: "test-token", TELEGRAM_BOT_USERNAME: "recurra_bot",
   SESSION_ENC_KEY: "11".repeat(32), CELO_ASSIGNED_CODE: "celo_9eb672380885", AGENT_ID: "10173", GRACE_DAYS: "3",
 });
 
@@ -349,6 +360,25 @@ check("chat linked to wallet", (await store.walletOfChat("4242")) === c.wallet.t
 check("telegram status: connected after /start, in any letter case, without revealing the chat",
   (await tgStatus(c.wallet)).text === '{"connected":true}' && (await tgStatus(c.wallet.toLowerCase())).text === '{"connected":true}' && !(await tgStatus(c.wallet)).text.includes("4242"));
 check("telegram status: other wallets are not affected", (await tgStatus(fresh.wallet)).text === '{"connected":false}');
+{
+  const settle = () => new Promise((r) => setTimeout(r, 100));
+  const say = async (id: number, text: string) => {
+    const from = telegramSent.length;
+    await tg({ message: { chat: { id, type: "private" }, text } });
+    await settle();
+    return telegramSent.slice(from).filter((m) => String(m.chat_id) === String(id)).map((m) => m.text).join("\n");
+  };
+  check("telegram: /start <code> answers that the wallet is connected", telegramSent.some((m) => String(m.chat_id) === "4242" && m.text.includes("Connected to")), telegramSent);
+  const linked = await say(4242, "/status");
+  check("telegram: /status lists the wallet's subscriptions", linked.includes("Alpha: 1 USDT/month — active") && linked.includes("http://app.localhost:8078/#subscriptions"), linked);
+  const hello = await say(777, "/start"), unknown = await say(777, "/status"), reused = await say(777, `/start ${code}`);
+  check("telegram: /start without a code explains Recurra, and /status asks to connect a wallet", hello.includes("Recurra") && unknown.includes("No wallet connected yet"), [hello, unknown]);
+  check("telegram: a used link is refused and links nothing", reused.includes("expired or was already used") && (await store.walletOfChat("777")) === null, reused);
+  const groups = telegramSent.length;
+  await tg({ message: { chat: { id: -5, type: "group" }, text: "/status" } });
+  await settle();
+  check("telegram: messages in groups are ignored", telegramSent.length === groups);
+}
 check("link code is one-time", (await store.consumeLinkCode(code)) === null);
 
 // ---------- pages + agent card ----------
@@ -409,6 +439,8 @@ check("checkout bad id -> 404", (await app.request("/s/x")).status === 404);
 const card = (await (await app.request("/.well-known/agent-card.json")).json()) as any;
 check("agent card: Recurra + agentId 10173, app endpoint on the app host", card.name === "Recurra" && card.registrations[0]?.agentId === 10173 && card.services.some((x: any) => x.endpoint === "http://app.localhost:8078/"));
 
+await new Promise((r) => setTimeout(r, 200)); // background work that is still running
+check("offline: nothing but the fake Redis and the fake Telegram was called", networkCalls.length === 0, networkCalls);
+
 console.log(`\n${pass} passed, ${fail} failed`);
-upstash.close();
 process.exit(fail ? 1 : 0);

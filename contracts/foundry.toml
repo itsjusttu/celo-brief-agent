@@ -9,6 +9,7 @@ optimizer = true
 optimizer_runs = 200
 bytecode_hash = "none"      # deterministic runtime bytecode for source verification
 cbor_metadata = false
+no_match_contract = "ForkTest"  # plain `forge test` is offline; the fork tests: npm run test:fork
 
 [rpc_endpoints]
 celo = "https://forno.celo.org"

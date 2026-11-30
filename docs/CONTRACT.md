@@ -86,7 +86,7 @@ period starts.
 
 ## 5. Tests
 
-`cd contracts && forge test` (needs network for the fork suite).
+`npm run test:contracts` runs the unit and invariant tests offline. `npm run test:fork` runs the fork suite (needs network, no keys).
 
 | Suite | What it shows |
 |---|---|

@@ -12,6 +12,8 @@
     "verify:tx": "tsx src/scripts/verifyTx.ts",
     "typecheck": "tsc --noEmit",
     "test": "tsx src/scripts/checkBundle.ts && tsx test/integration.ts",
+    "test:contracts": "forge test --root contracts",
+    "test:fork": "forge test --root contracts --match-contract ForkTest --no-match-contract NONE",
     "build": "esbuild src/web/client/main.ts --bundle --format=esm --platform=browser --target=es2022 --minify --legal-comments=none --outfile=public/app.js && esbuild src/web/landing/client.ts --bundle --format=esm --platform=browser --target=es2022 --minify --legal-comments=none --outfile=public/landing.js",
     "check:bundle": "tsx src/scripts/checkBundle.ts",
     "deploy:billing": "tsx src/scripts/deployBilling.ts",

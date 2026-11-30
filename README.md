@@ -12,10 +12,54 @@ revoke the key, one transaction.
 
 Built for Loops House × Celo "Agents Open for Business" — **Altana Smart Agentic Wallets** track.
 
-Live: **https://recurra.pro** (landing) · app: **https://app.recurra.pro** ·
-demo checkout: [app.recurra.pro/s/1](https://app.recurra.pro/s/1) (0.25 USDT/week) ·
-[app.recurra.pro/s/0](https://app.recurra.pro/s/0) (1 USDT/month) ·
-agent card: [recurra.pro/.well-known/agent-card.json](https://recurra.pro/.well-known/agent-card.json)
+## Live demo
+
+| | |
+|---|---|
+| Landing page | **https://recurra.pro** (with live totals counted from the contract's events) |
+| App | **https://app.recurra.pro** |
+| Demo checkouts | [0.25 USDT / week](https://app.recurra.pro/s/1) · [1 USDT / month](https://app.recurra.pro/s/0) |
+| Contract (verified) | [`0xb8F00170432a7C268e9f84AFbaC9c48025327822`](https://celoscan.io/address/0xb8F00170432a7C268e9f84AFbaC9c48025327822) on Celo mainnet · [source on Sourcify](https://repo.sourcify.dev/42220/0xb8F00170432a7C268e9f84AFbaC9c48025327822) |
+| First automatic charge | [`0x8872d045…6942`](https://celoscan.io/tx/0x8872d0456b80b6d8c20439e17a98769f131d9316eeae69890759951713df6942) (more under [On-chain proof](#on-chain-proof-celo-mainnet)) |
+| Agent | ERC-8004 **#10173** · [agent card](https://recurra.pro/.well-known/agent-card.json) |
+| Notifications | Telegram [@RecurraPay_Bot](https://t.me/RecurraPay_Bot) |
+
+You can look around without a wallet. Subscribing needs a passkey and about 20 CELO in a new wallet
+([costs](#costs-for-a-subscriber)).
+
+## Check it yourself
+
+Needs Node.js 20 or newer. After `npm install`, these commands need **no network, no `.env`, no
+secrets and no open ports**:
+
+```
+git clone https://github.com/itsjusttu/recurra.git
+cd recurra
+npm install
+npm test             # app, API, agent and Telegram bot
+npm run typecheck
+npm run build        # rebuilds the committed public/app.js and public/landing.js, with no changes
+```
+
+`npm test` runs the real server code. Redis and Telegram are faked inside the test process, a fake
+chain applies RecurraBilling's rules, and any other network call fails the run. It also fails if a
+committed browser bundle is out of date.
+
+The contract tests need [Foundry](https://getfoundry.sh) (last run with forge 1.10.1):
+
+```
+git submodule update --init     # forge-std
+npm run test:contracts          # 22 unit + 3 invariant tests. Offline, but the first run downloads solc 0.8.28
+npm run test:fork               # 14 tests on a fork of Celo mainnet. Needs network (forno.celo.org), no keys
+```
+
+To check that a transaction carries our ERC-8021 tag (needs network, no keys):
+
+```
+npm run verify:tx -- 0x8872d0456b80b6d8c20439e17a98769f131d9316eeae69890759951713df6942
+```
+
+## Architecture
 
 One deployment, routed by host: `recurra.pro` serves the landing page (its `/app` and `/s/<id>`
 move to the app host), `app.recurra.pro` serves the app at `/` and the checkout. Passkeys created on
@@ -39,6 +83,16 @@ either use **rpId `recurra.pro`**, so a wallet works on both.
  ERC-8004 identity: agentId 10173, card at /.well-known/agent-card.json
 ```
 
+| Path | What it is |
+|---|---|
+| [`contracts/src/RecurraBilling.sol`](contracts/src/RecurraBilling.sol) | Plans, subscriptions and `pay()`: the billing rules, on chain |
+| [`src/agent/charger.ts`](src/agent/charger.ts) | The agent: finds due subscriptions, reserves the period, pays, handles failures |
+| [`src/routes/`](src/routes) | HTTP routes: API, cron (protected by `CRON_SECRET`), Telegram webhook (protected by its secret), agent card |
+| [`src/lib/`](src/lib) | Chain access (`chain.ts`), calendar maths that mirror the contract (`billing.ts`), Redis and key encryption (`store.ts`), live totals (`stats.ts`) |
+| [`src/web/`](src/web) | Landing page, app and checkout. [`client/wallet.ts`](src/web/client/wallet.ts) has everything the browser does with the Altana wallet |
+| [`test/integration.ts`](test/integration.ts), [`contracts/test/`](contracts/test) | Tests |
+| [`docs/CONTRACT.md`](docs/CONTRACT.md) | Security model, review findings and known limits |
+
 ## Why the subscriber is safe
 
 Full security model, assumptions and known limits: [docs/CONTRACT.md](docs/CONTRACT.md).
@@ -57,7 +111,7 @@ the USDT cap (= the price) and make the charge fail.
 
 ### Verified against the real Altana account
 
-Tests: 22 unit (incl. calendar fuzzing against a Gregorian reference), invariant tests
+Contract tests: 22 unit tests (incl. calendar fuzzing against a Gregorian reference), invariant tests
 (≤ price × periods, ≤ 1 charge per period, only the recorded usable key, nothing after cancel,
 contract holds nothing) and 14 mainnet-fork tests.
 
@@ -91,7 +145,7 @@ back from chain on 2026-11-29:
 |---|---|---|
 | Session grant | [`0xe0ca33fa…e375`](https://celoscan.io/tx/0xe0ca33faa53f611e26061c780104f6a65ceea8c2d8723350903b320f1fb0e375) | key `0xfbdbe889…fb26` (secp256k1, not super-admin, expires 2027-01-26 00:00 UTC); `canExecute(RecurraBilling.pay)` = true, `canExecute(USDT.transfer)` = false; spend caps: **USDT 0.25 / week**, CELO 1 / day (relay fees). No ERC-8021 tag (SDK gap, below). |
 | Subscribe | [`0x35cebaaa…d27c`](https://celoscan.io/tx/0x35cebaaae3128628ea8dfad88628f85b38a5ec52149ff31a8806e18e448ed27c) | passkey `execute`: USDT allowance 2 USDT (= 0.25 × 8) + `subscribe(1, 8, key, false)` → `Subscribed(subId 0, firstPeriod 2970, lastPeriod 2977)`: 8 weekly charges from Mon 2026-11-30 to the week ending 2027-01-24, nothing charged at sign-up. **Tagged** `altana,vn_brief_agent,celo_9eb672380885` (inside the relayed call). |
-| First automatic charge | [`0x8872d045…6942`](https://celoscan.io/tx/0x8872d0456b80b6d8c20439e17a98769f131d9316eeae69890759951713df6942) | sent by the daily Vercel Cron run under the session key, 2026-11-30 01:46:46 UTC, with no action by the subscriber: `Charged(subId 0, planId 1, period 2970)`, **0.25 USDT** from the subscriber's wallet to the plan's payout `0xd1AffC3b…5BFB`. Read back: `lastPaid` = 2970, `isDue(0)` = false, and it is the contract's only `Charged` event so far. **Tagged** `altana,vn_brief_agent,celo_9eb672380885` (inside the relayed call). |
+| First automatic charge | [`0x8872d045…6942`](https://celoscan.io/tx/0x8872d0456b80b6d8c20439e17a98769f131d9316eeae69890759951713df6942) | sent by the daily Vercel Cron run under the session key, 2026-11-30 01:46:46 UTC, with no action by the subscriber: `Charged(subId 0, planId 1, period 2970)`, **0.25 USDT** from the subscriber's wallet to the plan's payout `0xd1AffC3b…5BFB`. Read back: `lastPaid` = 2970, `isDue(0)` = false, and it was the contract's only `Charged` event that day. **Tagged** `altana,vn_brief_agent,celo_9eb672380885` (inside the relayed call). |
 
 Every transaction Recurra sends or has a wallet send through `execute` carries the ERC-8021 tag
 `vn_brief_agent,celo_9eb672380885` (check any hash with `npm run verify:tx -- 0x…`; for relayed
@@ -108,23 +162,19 @@ Demo plans are owned by the agent wallet and pay out to the builder's wallet
   The checkout quotes the exact figure for the user's wallet before they sign.
 - A small relay fee in CELO for the checkout and for each charge.
 
-## Run
+## Run and deploy
 
-One Hono app on Vercel Functions (`src/index.ts`), Upstash Redis, a Vercel Cron at 01:00 UTC.
+One Hono app on Vercel Functions (`src/index.ts`), Upstash Redis, and a Vercel Cron at 01:00 UTC.
+Tests don't need this; the commands below do. Run them all from the repository root.
 
 ```
-cp .env.example .env     # fill values (never commit .env)
-npm install
-npm test                 # bundle check + integration test (fake Redis + fake chain, no mainnet)
-npm run build            # bundle src/web/client -> public/app.js (commit it: Vercel serves public/ from the repo)
-npm run dev              # local server (needs the Upstash vars)
-npm run charge:once      # one charging pass, same guards as the cron
-npm run telegram:webhook
-npm run verify:tx -- 0x<hash>
-npm run set:agent-uri -- https://recurra.pro/.well-known/agent-card.json   # ERC-8004 agent URI (dry run; add --send)
-
-cd contracts
-forge test                                   # unit tests + Celo mainnet fork tests
-forge test --match-contract RecurraBillingForkTest -vvv
-npm run deploy:billing                       # (from repo root) dry run; add -- --send
+cp .env.example .env         # fill in the values (never commit .env)
+npm run dev                  # local server (needs the Upstash variables)
+npm run charge:once          # one charging pass, with the same guards as the cron. Sends real payments
+npm run telegram:webhook     # point the Telegram bot at the deployed app
+npm run deploy:billing       # deploy the contract: dry run; add -- --send
+npm run set:agent-uri -- https://recurra.pro/.well-known/agent-card.json   # ERC-8004 agent URI: dry run; add --send
 ```
+
+After changing browser code, run `npm run build` and commit `public/*.js`: Vercel serves `public/`
+from the repository.
