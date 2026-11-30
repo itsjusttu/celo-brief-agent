@@ -148,7 +148,18 @@ back from chain on 2026-11-29:
 |---|---|---|
 | Session grant | [`0xe0ca33fa…e375`](https://celoscan.io/tx/0xe0ca33faa53f611e26061c780104f6a65ceea8c2d8723350903b320f1fb0e375) | key `0xfbdbe889…fb26` (secp256k1, not super-admin, expires 2027-01-26 00:00 UTC); `canExecute(RecurraBilling.pay)` = true, `canExecute(USDT.transfer)` = false; spend caps: **USDT 0.25 / week**, CELO 1 / day (relay fees). No ERC-8021 tag (SDK gap, below). |
 | Subscribe | [`0x35cebaaa…d27c`](https://celoscan.io/tx/0x35cebaaae3128628ea8dfad88628f85b38a5ec52149ff31a8806e18e448ed27c) | passkey `execute`: USDT allowance 2 USDT (= 0.25 × 8) + `subscribe(1, 8, key, false)` → `Subscribed(subId 0, firstPeriod 2970, lastPeriod 2977)`: 8 weekly charges from Mon 2026-11-30 to the week ending 2027-01-24, nothing charged at sign-up. **Tagged** `altana,vn_brief_agent,celo_9eb672380885` (inside the relayed call). |
-| First automatic charge | [`0x8872d045…6942`](https://celoscan.io/tx/0x8872d0456b80b6d8c20439e17a98769f131d9316eeae69890759951713df6942) | sent by the daily Vercel Cron run under the session key, 2026-11-30 01:46:46 UTC, with no action by the subscriber: `Charged(subId 0, planId 1, period 2970)`, **0.25 USDT** from the subscriber's wallet to the plan's payout `0xd1AffC3b…5BFB`. Read back: `lastPaid` = 2970, `isDue(0)` = false, and it was the contract's only `Charged` event that day. **Tagged** `altana,vn_brief_agent,celo_9eb672380885` (inside the relayed call). |
+| First automatic charge | [`0x8872d045…6942`](https://celoscan.io/tx/0x8872d0456b80b6d8c20439e17a98769f131d9316eeae69890759951713df6942) | sent by the daily Vercel Cron run under the session key, 2026-11-30 01:46:46 UTC, with no action by the subscriber: `Charged(subId 0, planId 1, period 2970)`, **0.25 USDT** from the subscriber's wallet to the plan's payout `0xd1AffC3b…5BFB`. Read back: `lastPaid` = 2970, `isDue(0)` = false, and at the time it was the contract's only `Charged` event. **Tagged** `altana,vn_brief_agent,celo_9eb672380885` (inside the relayed call). |
+
+### Revoke demo on v2 (builder's own test, shown in the [video](https://youtu.be/b-GXcSdhjxs))
+
+The same wallet subscribed to plan 1 a second time, then revoked that key in the app on 2026-11-30:
+
+| Step | Transaction | What the chain shows |
+|---|---|---|
+| Session grant | [`0x25e24595…dcc19`](https://celoscan.io/tx/0x25e245952233e43a63dea629f7335464a8eba30344e999040f4cfa0c986dcc19) | key `0x3c987928…bebe`, same limits as subscription 0. No ERC-8021 tag (SDK gap, below). |
+| Subscribe, start now | [`0x7688af5e…24db`](https://celoscan.io/tx/0x7688af5e943b08a4713bc7f58296615a3f336da15459500ec56336076b5724db) | `Subscribed(subId 1, periods 2970 to 2977)` and `Charged(subId 1, period 2970)`: **0.25 USDT** paid at sign-up. **Tagged** `altana,vn_brief_agent,celo_9eb672380885` (inside the relayed call). |
+| Revoke | [`0x39c4dc45…26da`](https://celoscan.io/tx/0x39c4dc4578770773f61e039002c026d022e895f3fbd83af2e73c9d0dddc626da) | 11:01:43 UTC: the wallet emits `Revoked(0x3c987928…bebe)`. The key of subscription 0 is untouched. No tag (SDK gap). |
+| Agent stopped | none: a simulation | 11:01:49 UTC, 6 seconds later: the agent tried `pay(1)` with the revoked key through the Altana relay (`wallet_prepareCalls`, nothing signed or sent) and was refused: `Key hash 0x3c987928…bebe is unknown` (`KEY_NOT_AUTHORIZED`). The wallet no longer holds the key (read on chain), and the subscriber got a Telegram message. On 2026-12-07, when period 2971 is due, the daily run tries again the same way. |
 
 Every transaction Recurra sends or has a wallet send through `execute` carries the ERC-8021 tag
 `vn_brief_agent,celo_9eb672380885` (check any hash with `npm run verify:tx -- 0x…`; for relayed
