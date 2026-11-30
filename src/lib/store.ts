@@ -31,6 +31,8 @@ export type SubRecord = {
   keyHash: Hex;
   serializedSession: SerializedSession; // output of serializeSession(), contains NO secret
   encSessionKey: string; // encrypted session private key
+  /** The transaction that authorized the key, checked on chain at sign-up. For display only. */
+  grantTx?: Hex;
   status: SubStatus;
   createdAt: number;
   /** First failed attempt of the current period (ms), while in grace. */
@@ -75,6 +77,17 @@ export function decrypt(blob: string): string {
 }
 
 // ---------- subscriptions ----------
+/**
+ * Grant transactions of subscriptions made before sign-up kept them, by key hash (so one can never
+ * show up on another subscription). Checked on chain: the wallet emits Authorized(keyHash) in them.
+ */
+const EARLIER_GRANTS: Record<string, Hex> = {
+  // subscription #0, 2026-11-29
+  "0xfbdbe8892bb23ba7e54b6931b5573c4185949e6d92ea50f8f54eb16f4755fb26": "0xe0ca33faa53f611e26061c780104f6a65ceea8c2d8723350903b320f1fb0e375",
+};
+/** The transaction that granted this subscription's key, when we know it. */
+export const grantTxOf = (s: Pick<SubRecord, "keyHash" | "grantTx">): Hex | null => s.grantTx ?? EARLIER_GRANTS[lc(s.keyHash)] ?? null;
+
 export async function listSubIds(): Promise<number[]> {
   return (await redis().smembers(`${P}subs`)).map(Number).sort((a, b) => a - b);
 }

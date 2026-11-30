@@ -7,6 +7,7 @@
 //   POST /api/subscriptions/:id/resume   retry a paused subscription
 //   POST /api/subscriptions/:id/sync     re-read chain state (e.g. after a revoke)
 //   POST /api/telegram/link              one-time Telegram deep link for a wallet
+//   GET  /api/telegram/status/:addr      whether a Telegram chat gets this wallet's messages (yes or no)
 //
 // Nothing here moves money. Registering a subscription only stores a session key the chain says
 // the wallet granted, for a subscription the chain says it created with that key.
@@ -18,7 +19,7 @@ import { chain } from "../lib/chain.js";
 import { periodIndex, periodStart, formatUsdt, Period, type Plan } from "../lib/billing.js";
 import {
   encrypt, createSub, getSub, getSubs, subIdsOfWallet, subIdsOfPlan, chargesOfPlan, chargesOfSub, logCharge,
-  createLinkCode, saveSub, type SubRecord,
+  createLinkCode, saveSub, grantTxOf, chatOfWallet, type SubRecord,
 } from "../lib/store.js";
 import { billingStats } from "../lib/stats.js";
 import { resume } from "../agent/charger.js";
@@ -74,7 +75,7 @@ export function createApiApp() {
 
   app.post("/api/subscriptions", async (c) => {
     const b = await c.req
-      .json<{ txHash: string; serializedSession: SerializedSession; sessionPrivateKey: string }>()
+      .json<{ txHash: string; serializedSession: SerializedSession; sessionPrivateKey: string; grantTxHash?: unknown }>()
       .catch(() => null);
     if (!b?.txHash || !b.serializedSession || !b.sessionPrivateKey) return c.json({ error: "missing fields" }, 400);
     if (!/^0x[0-9a-fA-F]{64}$/.test(b.txHash)) return c.json({ error: "bad tx hash" }, 400);
@@ -106,9 +107,22 @@ export function createApiApp() {
       return c.json({ error: "could not reach Celo RPC, try again" }, 503);
     }
 
+    // Only shown in the app, and kept only if the chain confirms it. Whatever happens here, the
+    // subscription is registered: by now the subscriber has signed and may have paid.
+    let grantTx: Hex | undefined;
+    if (typeof b.grantTxHash === "string" && /^0x[0-9a-fA-F]{64}$/.test(b.grantTxHash)) {
+      try {
+        if (await chain().isGrant(b.grantTxHash as Hex, wallet, keyHash)) grantTx = b.grantTxHash as Hex;
+        else console.warn(`[subscribe] sub ${sub.subId}: ${b.grantTxHash} did not grant its key`);
+      } catch (e) {
+        console.warn(`[subscribe] sub ${sub.subId}: could not check the grant`, (e as Error)?.message);
+      }
+    }
+
     const rec: SubRecord = {
       id: sub.subId, planId: sub.planId, wallet, keyHash,
       serializedSession: b.serializedSession, encSessionKey: encrypt(b.sessionPrivateKey),
+      ...(grantTx ? { grantTx } : {}),
       status: "active", createdAt: Date.now(),
     };
     const created = await createSub(rec);
@@ -135,7 +149,7 @@ export function createApiApp() {
         const on = await chain().getSubscription(s.id);
         const charges = await chargesOfSub(s.id, 24);
         return {
-          id: s.id, status: s.status, lastError: s.lastError, plan: planJson(p), keyHash: s.keyHash,
+          id: s.id, status: s.status, lastError: s.lastError, plan: planJson(p), keyHash: s.keyHash, grantTx: grantTxOf(s),
           lastPaid: on.lastPaid, lastPeriod: on.lastPeriod, cancelledOnChain: on.cancelled,
           nextChargeAt: s.status === "active" || s.status === "grace" ? nextChargeAt(p, on.lastPaid, on.lastPeriod, now) : null,
           endsAt: periodStart(p.period, on.lastPeriod + 1),
@@ -196,6 +210,14 @@ export function createApiApp() {
     if (!cfg.telegram.botUsername) return c.json({ error: "bot not configured" }, 503);
     const code = await createLinkCode(b.wallet);
     return c.json({ link: `https://t.me/${cfg.telegram.botUsername}?start=${code}` });
+  });
+
+  // Public, like everything here that is looked up by address: so only yes or no, never the chat.
+  app.get("/api/telegram/status/:addr", async (c) => {
+    const addr = c.req.param("addr");
+    if (!isAddress(addr)) return c.json({ error: "bad wallet" }, 400);
+    c.header("cache-control", "no-store");
+    return c.json({ connected: (await chatOfWallet(addr)) !== null });
   });
 
   app.post("/api/plans/refresh", (c) => {

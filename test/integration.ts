@@ -66,6 +66,8 @@ type FSub = { subscriber: Address; planId: number; lastPaid: number; lastPeriod:
 const subs: FSub[] = [];
 const granted = new Set<string>(); // wallet|keyHash
 const funds = new Map<string, { balance: bigint; allowance: bigint }>();
+const grants = new Map<string, string>(); // grant tx -> wallet|keyHash it authorized
+let grantReadFails = false;
 const receipts = new Map<string, { subscribed: any[]; charged: any[] }>();
 let clock = Date.now(); // ms, the fake chain's "now"
 let payCalls = 0;
@@ -83,6 +85,10 @@ setChain({
   async getSubscription(id) { return { ...subs[id] }; },
   async usdtState(w) { return funds.get(w.toLowerCase()) ?? { balance: 0n, allowance: 0n }; },
   async hasKey(w, k) { return granted.has(`${w.toLowerCase()}|${k.toLowerCase()}`); },
+  async isGrant(h, w, k) {
+    if (grantReadFails) throw new Error("RPC down");
+    return grants.get(h) === `${w.toLowerCase()}|${k.toLowerCase()}`;
+  },
   async billingEvents(h) { const r = receipts.get(h); if (!r) throw new ChainError("tx_failed", "no receipt"); return r; },
   async pay(_session, id) {
     payCalls++;
@@ -116,6 +122,8 @@ function onchainSubscribe(planId: number, periods: number, opts: { grant?: boole
   } as any;
   const keyHash = keyHashForSessionOrKey(deserializeSession(serializedSession, signer));
   if (opts.grant !== false) granted.add(`${wallet.toLowerCase()}|${keyHash.toLowerCase()}`);
+  const grantTx = tx();
+  grants.set(grantTx, `${wallet.toLowerCase()}|${keyHash.toLowerCase()}`);
   const subId = subs.length;
   subs.push({ subscriber: wallet, planId, lastPaid: cur, lastPeriod: cur + periods - 1, cancelled: false, keyHash });
   funds.set(wallet.toLowerCase(), { balance: 10_000_000n - p.price, allowance: p.price * BigInt(periods - 1) });
@@ -124,7 +132,7 @@ function onchainSubscribe(planId: number, periods: number, opts: { grant?: boole
     subscribed: [{ subId, planId, subscriber: wallet, keyHash, firstPeriod: cur, lastPeriod: cur + periods - 1 }],
     charged: [{ subId, planId, subscriber: wallet, period: cur, amount: p.price }],
   });
-  return { subId, wallet, sessionKey, serializedSession, keyHash, txHash: h };
+  return { subId, wallet, sessionKey, serializedSession, keyHash, txHash: h, grantTx };
 }
 
 const app = createApp();
@@ -227,6 +235,60 @@ const ap = await chargeOne((await store.getSub(d.subId))!, td);
 payError = null;
 check("charge: AlreadyPaid from contract -> skipped, status stays active", ap.kind === "skipped" && (await store.getSub(d.subId))!.status === "active", ap);
 
+// ---------- the transaction that granted the key ----------
+{
+  const shown = async (wallet: string) => ((await (await app.request(`/api/wallet/${wallet}`)).json()) as any).subscriptions[0].grantTx;
+  const g = onchainSubscribe(1, 4), h = onchainSubscribe(1, 4), i = onchainSubscribe(1, 4), k = onchainSubscribe(1, 4);
+
+  const r = (await (await register(g, { grantTxHash: g.grantTx })).json()) as any;
+  check("grant tx: confirmed on chain -> stored and returned", r.created === true && (await store.getSub(g.subId))!.grantTx === g.grantTx && (await shown(g.wallet)) === g.grantTx, r);
+  await register(g, { grantTxHash: h.grantTx });
+  check("grant tx: a second POST can't replace it", (await store.getSub(g.subId))!.grantTx === g.grantTx);
+
+  const r2 = await register(h, { grantTxHash: g.grantTx }); // real, but it granted another wallet's key
+  check("grant tx: one that granted another key is not stored, and the subscription is still registered",
+    r2.status === 200 && ((await r2.json()) as any).created === true && !("grantTx" in (await store.getSub(h.subId))!) && (await shown(h.wallet)) === null);
+
+  grantReadFails = true;
+  const r3 = await register(i, { grantTxHash: i.grantTx });
+  grantReadFails = false;
+  check("grant tx: RPC down -> not stored, still registered, first charge still logged",
+    r3.status === 200 && ((await r3.json()) as any).created === true && (await shown(i.wallet)) === null && (await store.chargesOfSub(i.subId)).length === 1);
+
+  let odd = true;
+  for (const bad of ["0x1234", "<script>", 42, null, { a: 1 }, ["0x" + "1".repeat(64)]]) {
+    const s = onchainSubscribe(1, 4), res = await register(s, { grantTxHash: bad });
+    odd &&= res.status === 200 && !("grantTx" in (await store.getSub(s.subId))!);
+  }
+  check("grant tx: malformed values are ignored, the subscription is registered", odd);
+
+  await register(k); // a page loaded before this release sends no grant hash
+  check("grant tx: older checkout pages (no hash) still work", (await store.getSub(k.subId))!.status === "active" && (await shown(k.wallet)) === null);
+
+  // the charger, grace and resume rewrite the record: the hash must survive
+  funds.get(g.wallet.toLowerCase())!.balance = 0n;
+  const at = nextPeriodMs(plan1, clock);
+  await chargeOne((await store.getSub(g.subId))!, at);
+  const inGrace = (await store.getSub(g.subId))!;
+  await resume(inGrace);
+  const back = (await store.getSub(g.subId))!;
+  check("grant tx: survives grace and resume", inGrace.status === "grace" && inGrace.grantTx === g.grantTx && back.status === "active" && back.grantTx === g.grantTx, [inGrace.status, back.status]);
+
+  // subscription #0 was made before hashes were kept
+  const KEY0 = "0xfbdbe8892bb23ba7e54b6931b5573c4185949e6d92ea50f8f54eb16f4755fb26", GRANT0 = "0xe0ca33faa53f611e26061c780104f6a65ceea8c2d8723350903b320f1fb0e375";
+  check("grant tx: subscription #0 gets its known hash by key, in any letter case; other keys get none",
+    store.grantTxOf({ keyHash: KEY0 }) === GRANT0 && store.grantTxOf({ keyHash: KEY0.toUpperCase().replace("0X", "0x") as Hex }) === GRANT0 && store.grantTxOf({ keyHash: k.keyHash }) === null);
+
+  // the on-chain check itself, on the first log of that real transaction
+  const { authorizesKey } = await import("../src/lib/chain.js");
+  const WALLET0 = "0x3F8D590356b424a5AA7E12ec8DF7617F394265a5" as Address;
+  const AUTH = "0x3d3a48be5a98628ecf98a6201185102da78bbab8f63a4b2d6b9eef354f5131f5" as Hex;
+  const log = { address: WALLET0.toLowerCase() as Address, topics: [AUTH, KEY0] as Hex[] };
+  check("grant check: accepts the real Authorized event", authorizesKey([log], WALLET0, KEY0));
+  check("grant check: refuses another wallet, another key, another event, or no events",
+    !authorizesKey([log], MERCHANT, KEY0) && !authorizesKey([log], WALLET0, k.keyHash) && !authorizesKey([{ ...log, topics: [KEY0, KEY0] }], WALLET0, KEY0) && !authorizesKey([{ ...log, topics: [AUTH] }], WALLET0, KEY0) && !authorizesKey([], WALLET0, KEY0));
+}
+
 // time budget
 // budget minus the per-subscription reserve is below zero: the run must not start any subscription
 const tiny = await runChargeBatch({ budgetMs: 1, perSubReserveMs: 1_000, nowMs: clock });
@@ -276,10 +338,17 @@ check("cron status lists subscriptions", cs.total >= 5 && cs.paused === 0 && cs.
 
 const tg = (body: unknown, secret = "tg-secret-abcdefghijkl") => post("/api/telegram", body, { "x-telegram-bot-api-secret-token": secret });
 check("webhook wrong secret -> 401", (await tg({}, "wrong-secret-zzzzzzzz")).status === 401);
+const tgStatus = async (a: string) => { const r = await app.request(`/api/telegram/status/${a}`); return { status: r.status, cache: r.headers.get("cache-control"), text: await r.text() }; };
+check("telegram status: not connected before /start, never cached", JSON.stringify(await tgStatus(c.wallet)) === JSON.stringify({ status: 200, cache: "no-store", text: '{"connected":false}' }), await tgStatus(c.wallet));
+check("telegram status: bad address -> 400", (await tgStatus("0x123")).status === 400);
 const code = await store.createLinkCode(c.wallet);
+check("telegram status: asking for a link is not a connection yet", (await tgStatus(c.wallet)).text === '{"connected":false}');
 check("webhook /start <code> -> 200", (await tg({ message: { chat: { id: 4242, type: "private" }, text: `/start ${code}` } })).status === 200);
 await new Promise((r) => setTimeout(r, 100));
 check("chat linked to wallet", (await store.walletOfChat("4242")) === c.wallet.toLowerCase());
+check("telegram status: connected after /start, in any letter case, without revealing the chat",
+  (await tgStatus(c.wallet)).text === '{"connected":true}' && (await tgStatus(c.wallet.toLowerCase())).text === '{"connected":true}' && !(await tgStatus(c.wallet)).text.includes("4242"));
+check("telegram status: other wallets are not affected", (await tgStatus(fresh.wallet)).text === '{"connected":false}');
 check("link code is one-time", (await store.consumeLinkCode(code)) === null);
 
 // ---------- pages + agent card ----------

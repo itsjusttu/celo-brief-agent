@@ -10,7 +10,7 @@ import {
 
 type Charge = { at: number; subId: number; planId: number; wallet: string; period: number; amount: string; txHash: string; planName?: string };
 type SubView = {
-  id: number; status: string; lastError?: string; plan: ApiPlan; keyHash: string; lastPaid: number; lastPeriod: number;
+  id: number; status: string; lastError?: string; plan: ApiPlan; keyHash: string; grantTx?: string | null; lastPaid: number; lastPeriod: number;
   nextChargeAt: number | null; endsAt: number; sessionExpiry: number; sessionPublicKey: Hex;
   permissions: { calls?: { to?: string; signature?: string }[]; spend?: { limit: string; period: string; token?: string }[] };
   charges: Charge[];
@@ -272,7 +272,7 @@ function permissions(s: SubView): string {
     ${chip("Allowlist", calls.length ? keep(calls.join(", ")) : "—", ext(scanAddr(cfg.billing), "View contract"))}
     ${chip("Key expires", esc(fmtDate(s.sessionExpiry)))}
     ${fees ? chip("Network fee limit", `${keep(`${formatUnits(BigInt(fees.limit), 18)} CELO / `)}${esc(fees.period)}`) : ""}
-    ${chip("Session key", keep(short(s.keyHash)))}
+    ${chip("Session key", keep(short(s.keyHash)), s.grantTx ? ext(scanTx(s.grantTx), "View grant transaction") : "")}
     ${chip("Granted by", keep(short(data!.wallet)), ext(scanAddr(data!.wallet), "View wallet"))}
   </div></section>`;
 }
@@ -386,8 +386,9 @@ async function renderProfile(): Promise<string> {
     ${passkeyCard(true)}
     <section class="box"><h2>${prose("Notifications: Telegram")}</h2>
       <p class="soft">Get a message for every payment, failed payment and new subscriber.</p>
-      <div class="row"><button class="b solid" id="pf-tg">${prose("Connect Telegram")}</button></div>
-      <p class="soft small">This opens our bot. Select Start there: the bot replies when it is connected.</p>
+      <div class="chip"><span class="lbl">Connection status</span><b id="pf-tg-state">Checking…</b></div>
+      <div class="row"><button class="b solid" id="pf-tg"><span id="pf-tg-first">${prose("Connect Telegram")}</span><span id="pf-tg-again" hidden>Connect a different chat</span></button></div>
+      <p class="soft small">This opens our bot. Select Start there, then come back: the status here updates by itself.</p>
       <div id="pf-tg-status" class="status hidden" role="status"></div></section>
     <section class="box"><h2>This browser</h2>
       <p class="soft">You can remove the wallet from this browser. Your subscriptions keep running.</p>
@@ -397,6 +398,16 @@ async function renderProfile(): Promise<string> {
         <p>After its first transaction, you can open it again: select "I already have a wallet".</p>
         <div class="row"><button class="b danger" id="pf-forget">Yes, remove the wallet</button><button class="b line" id="pf-keep">Keep the wallet</button></div></div></div></section>
   </div>`;
+}
+/** Whether a Telegram chat gets this wallet's messages. Does nothing on the other pages. */
+async function telegramState() {
+  const addr = walletAddress();
+  if (!addr || !document.querySelector("#pf-tg-state")) return;
+  const on = await api<{ connected: boolean }>(`/api/telegram/status/${addr}`).then((r) => r.connected, () => null);
+  if (!document.querySelector("#pf-tg-state") || walletAddress() !== addr) return; // left the page, or another wallet
+  $("#pf-tg-state").textContent = on === null ? "We can't check this right now" : on ? "Connected" : "Not connected yet";
+  $("#pf-tg-first").hidden = !!on;
+  $("#pf-tg-again").hidden = !on;
 }
 function bindProfile() {
   bindWalletPrompt();
@@ -412,6 +423,7 @@ function bindProfile() {
     else say($("#pf-bal-status"), "We can't read your balances right now. Wait a moment, then refresh.", "err");
   };
   void bal();
+  void telegramState();
   $("#pf-ref").addEventListener("click", (ev) => void busy(ev.currentTarget as HTMLButtonElement, bal));
   $("#pf-tg").addEventListener("click", (ev) =>
     busy(ev.currentTarget as HTMLButtonElement, async () => {
@@ -509,6 +521,8 @@ function tabBar() {
 export function startApp() {
   tabBar();
   void renderMe();
+  // Back from the Telegram bot: show whether it worked.
+  document.addEventListener("visibilitychange", () => void (document.visibilityState === "visible" && telegramState()));
   window.addEventListener("hashchange", () => {
     notice = "";
     window.scrollTo(0, 0);

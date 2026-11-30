@@ -113,7 +113,7 @@ export async function quoteGrant(p: ApiPlan, periods: number, startNow: boolean)
   return { ok: true, need: Number(formatUnits(need, 18)).toFixed(2) };
 }
 
-type Pending = { planId: number; periods: number; startNow: boolean; sessionKey: Hex; serialized: SerializedSession; keyHash: Hex; txHash?: Hex };
+type Pending = { planId: number; periods: number; startNow: boolean; sessionKey: Hex; serialized: SerializedSession; keyHash: Hex; grantTxHash?: Hex; txHash?: Hex };
 const pendingKey = (planId: number) => `rc:pending:${planId}:${saved?.address}`;
 
 /**
@@ -139,7 +139,9 @@ export async function subscribe(p: ApiPlan, periods: number, startNow: boolean, 
       permissions: permissionsFor(p), expiry: expiryFor(p, periods, startNow),
       feeToken: zeroAddress, feeSpendLimit: FEE_CAP,
     });
-    pending = { planId: p.id, periods, startNow, sessionKey, serialized: serializeSession(granted), keyHash: keyHashForSessionOrKey(granted) };
+    // serializeSession() drops the transaction hash, so it is kept beside it (the server checks it on chain).
+    const grantTxHash = granted.transactionHash;
+    pending = { planId: p.id, periods, startNow, sessionKey, serialized: serializeSession(granted), keyHash: keyHashForSessionOrKey(granted), grantTxHash };
     sessionStorage.setItem(pendingKey(p.id), JSON.stringify(pending));
   }
 
@@ -163,7 +165,7 @@ export async function subscribe(p: ApiPlan, periods: number, startNow: boolean, 
   onStep("save");
   const res = await api<{ subId: number; telegramLink: string | null }>("/api/subscriptions", {
     method: "POST",
-    body: JSON.stringify({ txHash: pending.txHash, serializedSession: pending.serialized, sessionPrivateKey: pending.sessionKey }),
+    body: JSON.stringify({ txHash: pending.txHash, serializedSession: pending.serialized, sessionPrivateKey: pending.sessionKey, grantTxHash: pending.grantTxHash }),
   });
   sessionStorage.removeItem(pendingKey(p.id));
   return { ...res, txHash: pending.txHash };

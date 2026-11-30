@@ -1,5 +1,5 @@
 // Everything the server reads from or sends to Celo, behind one interface so tests can fake it.
-import { createPublicClient, http, encodeFunctionData, parseEventLogs, zeroAddress, isAddressEqual, type Address, type Hex } from "viem";
+import { createPublicClient, http, encodeFunctionData, parseEventLogs, toEventSelector, zeroAddress, isAddressEqual, type Address, type Hex } from "viem";
 import { createClient, CELO, accountHasKey, altanaErrorOf, type Client, type Session } from "@altananetwork/sdk";
 import { cfg } from "./config.js";
 import { BILLING_ABI, ERC20_ABI, type OnchainSub, type Plan } from "./billing.js";
@@ -24,12 +24,20 @@ export type ChainPort = {
   hasKey(wallet: Address, keyHash: Hex): Promise<boolean>;
   /** Receipt of a RecurraBilling tx: its Subscribed / Charged events. Throws when not a success. */
   billingEvents(txHash: Hex): Promise<{ subscribed: SubscribedEvent[]; charged: ChargedEvent[] }>;
+  /** True when this transaction succeeded and, in it, the wallet itself authorized this key. Throws when it can't be read. */
+  isGrant(txHash: Hex, wallet: Address, keyHash: Hex): Promise<boolean>;
   blockNumber(): Promise<number>;
   /** RecurraBilling's Subscribed and Charged events in a block range (both ends included, at most 5,000 blocks). */
   billingLogs(from: number, to: number): Promise<BillingLog[]>;
   /** Sends pay(subId) from the subscriber's wallet under the session key, via Altana's relay (tagged). */
   pay(session: Session, subId: number): Promise<Hex>;
 };
+
+/** Emitted by the wallet (an Altana account) when it authorizes a key; the key hash is indexed. */
+const AUTHORIZED = toEventSelector("Authorized(bytes32,(uint40,uint8,bool,bytes))");
+/** True when one of the logs is `wallet` authorizing the key `keyHash`. */
+export const authorizesKey = (logs: readonly { address: Address; topics: readonly Hex[] }[], wallet: Address, keyHash: Hex) =>
+  logs.some((l) => isAddressEqual(l.address, wallet) && l.topics[0] === AUTHORIZED && l.topics[1]?.toLowerCase() === keyHash.toLowerCase());
 
 // No `chain` on the public client: viem's celo formatters don't fit the SDK's generic PublicClient type.
 const pub = createPublicClient({ transport: http(cfg.rpc) });
@@ -62,6 +70,10 @@ export const realChain: ChainPort = {
   },
   async hasKey(wallet, keyHash) {
     return accountHasKey(pub as any, wallet, keyHash);
+  },
+  async isGrant(txHash, wallet, keyHash) {
+    const r = await pub.waitForTransactionReceipt({ hash: txHash, timeout: 10_000, pollingInterval: 1_500 });
+    return r.status === "success" && authorizesKey(r.logs, wallet, keyHash);
   },
   async billingEvents(txHash) {
     // forno is load-balanced: the node answering may be a block or two behind the relay's.
