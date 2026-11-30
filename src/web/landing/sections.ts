@@ -177,7 +177,7 @@ function totals(): string {
   <div class="yellow" id="stats" data-in>
     <div class="intro-row">
       <h2>Counted on-chain</h2>
-      <p>These totals come from the contract’s own events. They include our own test subscriptions.</p>
+      <p>These totals come from the contract’s own events. They include test subscriptions the builder created or funded.</p>
     </div>
     <dl>
       ${stat("subscribers", "Subscribers")}

@@ -17,7 +17,7 @@ Built for the Loops House × Celo hackathon "Agents Open for Business", in the *
 | | |
 |---|---|
 | Video walkthrough | **https://youtu.be/b-GXcSdhjxs** |
-| Landing page | **https://recurra.pro** (with live totals counted from the contract's events) |
+| Landing page | **https://recurra.pro** (with live totals counted from the contract's events; they include test subscriptions the builder created or funded) |
 | App | **https://app.recurra.pro** |
 | Demo checkouts | [0.25 USDT / week](https://app.recurra.pro/s/1) · [1 USDT / month](https://app.recurra.pro/s/0) |
 | Contract (verified) | [`0xb8F00170432a7C268e9f84AFbaC9c48025327822`](https://celoscan.io/address/0xb8F00170432a7C268e9f84AFbaC9c48025327822) on Celo mainnet · [source on Sourcify](https://repo.sourcify.dev/42220/0xb8F00170432a7C268e9f84AFbaC9c48025327822) |
