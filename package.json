@@ -1,9 +1,9 @@
 {
-  "name": "celo-brief-agent",
+  "name": "recurra",
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Agent that pays for a daily crypto brief over x402 from a user's Altana smart agentic wallet on Celo, and delivers it to Telegram.",
+  "description": "USDT subscriptions on Celo, collected by an agent under a capped, revocable Altana session key.",
   "scripts": {
     "dev": "tsx src/dev.ts",
     "telegram:webhook": "tsx src/scripts/setTelegramWebhook.ts",

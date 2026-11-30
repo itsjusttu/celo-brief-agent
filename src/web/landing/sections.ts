@@ -10,7 +10,7 @@ import { cfg } from "../../lib/config.js";
 import { esc, keep, prose } from "../text.js";
 import { solidSvg } from "./solid.js";
 
-const REPO = "https://github.com/itsjusttu/celo-brief-agent";
+const REPO = "https://github.com/itsjusttu/recurra";
 export const X_URL = "https://x.com/itsjusttu_";
 const ext = `target="_blank" rel="noopener"`;
 const short = (hex: string) => `${hex.slice(0, 6)}…${hex.slice(-4)}`;
