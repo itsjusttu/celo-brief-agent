@@ -56,7 +56,7 @@ Object.assign(process.env, {
   UPSTASH_REDIS_REST_URL: "https://redis.test", UPSTASH_REDIS_REST_TOKEN: "t",
   PUBLIC_URL: "http://localhost:8078", APP_URL: "http://app.localhost:8078", CRON_SECRET: "test-cron-secret-1234567890",
   TELEGRAM_WEBHOOK_SECRET: "tg-secret-abcdefghijkl", TELEGRAM_BOT_TOKEN: "test-token", TELEGRAM_BOT_USERNAME: "recurra_bot",
-  SESSION_ENC_KEY: "11".repeat(32), CELO_ASSIGNED_CODE: "celo_9eb672380885", AGENT_ID: "10173", GRACE_DAYS: "3",
+  SESSION_ENC_KEY: "11".repeat(32), BLOCKED_RETRY_MS: "10", CELO_ASSIGNED_CODE: "celo_9eb672380885", AGENT_ID: "10173", GRACE_DAYS: "3",
 });
 
 const { signerFromPrivateKey, deserializeSession, keyHashForSessionOrKey } = await import("@altananetwork/sdk");
@@ -78,6 +78,8 @@ const subs: FSub[] = [];
 const granted = new Set<string>(); // wallet|keyHash
 const funds = new Map<string, { balance: bigint; allowance: bigint }>();
 const grants = new Map<string, string>(); // grant tx -> wallet|keyHash it authorized
+const revokes = new Map<string, string>(); // revoke tx -> wallet|keyHash it revoked
+let tryPayCalls = 0;
 let grantReadFails = false;
 const receipts = new Map<string, { subscribed: any[]; charged: any[] }>();
 let clock = Date.now(); // ms, the fake chain's "now"
@@ -96,6 +98,17 @@ setChain({
   async getSubscription(id) { return { ...subs[id] }; },
   async usdtState(w) { return funds.get(w.toLowerCase()) ?? { balance: 0n, allowance: 0n }; },
   async hasKey(w, k) { return granted.has(`${w.toLowerCase()}|${k.toLowerCase()}`); },
+  async isRevoke(h, w, k) {
+    return revokes.get(h) === `${w.toLowerCase()}|${k.toLowerCase()}`;
+  },
+  // Like the relay: a key the wallet does not hold is refused; any other attempt would go through. Never pays.
+  async tryPay(_session, id) {
+    tryPayCalls++;
+    const s = subs[id];
+    return granted.has(`${s.subscriber.toLowerCase()}|${s.keyHash.toLowerCase()}`)
+      ? { refused: false }
+      : { refused: true, code: "KEY_NOT_AUTHORIZED", message: `Key hash ${s.keyHash} is unknown` };
+  },
   async isGrant(h, w, k) {
     if (grantReadFails) throw new Error("RPC down");
     return grants.get(h) === `${w.toLowerCase()}|${k.toLowerCase()}`;
@@ -380,6 +393,79 @@ check("telegram status: other wallets are not affected", (await tgStatus(fresh.w
   check("telegram: messages in groups are ignored", telegramSent.length === groups);
 }
 check("link code is one-time", (await store.consumeLinkCode(code)) === null);
+
+// ---------- revoke: the agent tries to collect, is refused, and says so ----------
+{
+  const say = (chat: string) => telegramSent.filter((m) => String(m.chat_id) === chat).map((m) => m.text);
+  const revoked = onchainSubscribe(1, 4), active = onchainSubscribe(1, 4), other = onchainSubscribe(1, 4);
+  for (const s of [revoked, active, other]) await register(s);
+  await store.bindChat(revoked.wallet, "8800");
+  const pay0 = payCalls, try0 = tryPayCalls;
+  const key = `${revoked.wallet.toLowerCase()}|${revoked.keyHash.toLowerCase()}`;
+  granted.delete(key);
+  const revokeTx = tx();
+  revokes.set(revokeTx, key);
+  const sync = async (id: number, body: unknown) => (await post(`/api/subscriptions/${id}/sync`, body)).json() as Promise<any>;
+
+  // 1. right after the revoke
+  const r1 = await sync(revoked.subId, { revokeTxHash: revokeTx });
+  await new Promise((r) => setTimeout(r, 50));
+  const rec1 = (await store.getSub(revoked.subId))!;
+  check("revoke: the agent tries to collect at once, by simulation only, and is refused",
+    r1.status === "cancelled" && r1.blocked?.code === "KEY_NOT_AUTHORIZED" && rec1.refusals?.length === 1 && rec1.refusals[0].source === "revoke" && tryPayCalls === try0 + 1 && payCalls === pay0, [r1, rec1.refusals]);
+  check("revoke: the revoke tx is checked on chain and kept", rec1.revokeTx === revokeTx);
+  const m1 = say("8800");
+  check("revoke: one Telegram message, with the revoke tx",
+    m1.length === 1 && m1[0].startsWith("Revoked: the agent tried to collect and was refused on-chain. No further charges.") && m1[0].includes(`https://celoscan.io/tx/${revokeTx}`), m1);
+  await sync(revoked.subId, { revokeTxHash: revokeTx });
+  check("revoke: syncing again tries nothing and sends nothing more", tryPayCalls === try0 + 1 && say("8800").length === 1 && (await store.getSub(revoked.subId))!.refusals?.length === 1);
+  const r2 = await sync(other.subId, { revokeTxHash: revokeTx }); // a real revoke, but of another key
+  const otherRec = (await store.getSub(other.subId))!;
+  check("revoke: a tx that revoked another key is ignored, and a key the wallet still holds is never tried",
+    r2.status === "active" && otherRec.status === "active" && !("revokeTx" in otherRec) && r2.blocked === null && tryPayCalls === try0 + 1, r2);
+
+  // 2. the due date
+  const due = nextPeriodMs(plan1, clock);
+  clock = due;
+  const period = periodIndex(Period.Week, Math.floor(due / 1000));
+  const lastPaidBefore = subs[revoked.subId].lastPaid;
+  await runChargeBatch({ budgetMs: 60_000, perSubReserveMs: 0, nowMs: due });
+  const rec2 = (await store.getSub(revoked.subId))!;
+  check("due date: the revoked subscription is tried again by simulation, refused, and nothing is sent for it",
+    rec2.refusals?.length === 2 && rec2.refusals[1].source === "cron" && rec2.refusals[1].period === period && subs[revoked.subId].lastPaid === lastPaidBefore && lastPaidBefore < period, rec2.refusals);
+  check("due date: active subscriptions are charged as before", subs[active.subId].lastPaid === period && subs[other.subId].lastPaid === period);
+  check("due date: no second Telegram message", say("8800").length === 1);
+  const tries = tryPayCalls;
+  await runChargeBatch({ budgetMs: 60_000, perSubReserveMs: 0, nowMs: due + 3_600_000 });
+  check("due date: a second run in the same period records nothing new", (await store.getSub(revoked.subId))!.refusals?.length === 2 && tryPayCalls === tries);
+
+  // 3. what the app shows
+  const view = ((await (await app.request(`/api/wallet/${revoked.wallet}`)).json()) as any).subscriptions[0];
+  check("wallet view: status, revoke tx and both refusals for the Subscriptions page",
+    view.status === "cancelled" && view.revokeTx === revokeTx && view.refusals.length === 2 && view.refusals[0].code === "KEY_NOT_AUTHORIZED");
+
+  // revoked outside the app (no sync call): the daily run finds it, proves it, and tells the subscriber once
+  const outside = onchainSubscribe(1, 4);
+  await register(outside);
+  await store.bindChat(outside.wallet, "8801");
+  granted.delete(`${outside.wallet.toLowerCase()}|${outside.keyHash.toLowerCase()}`);
+  const next = nextPeriodMs(plan1, clock);
+  clock = next;
+  const pay1 = payCalls;
+  const out = await chargeOne((await store.getSub(outside.subId))!, next);
+  const outRec = (await store.getSub(outside.subId))!;
+  check("revoked outside the app: cancelled, refusal recorded, one message, nothing sent",
+    out.kind === "skipped" && outRec.status === "cancelled" && outRec.refusals?.length === 1 && say("8801").length === 1 && say("8801")[0].startsWith("Revoked: the agent tried") && payCalls === pay1, [out, outRec.refusals, say("8801")]);
+}
+{
+  const { classifyRefusal } = await import("../src/lib/chain.js");
+  const real = new Error("Key hash 0x37b4baacb3344e15984bc21a320d44bf7061fd40f440a1daa3f25df3c8e5735d is unknown. Try again; the debug log has the whole failure.");
+  const r = classifyRefusal(real);
+  let network = false;
+  try { classifyRefusal(new TypeError("fetch failed")); } catch (e: any) { network = e.code === "network"; }
+  check("refusal: the relay's real answer for a revoked key is read as KEY_NOT_AUTHORIZED; a network error proves nothing",
+    r.refused && r.code === "KEY_NOT_AUTHORIZED" && !r.message.includes("Try again") && network, r);
+}
 
 // ---------- pages + agent card ----------
 const home = await (await app.request("/")).text();

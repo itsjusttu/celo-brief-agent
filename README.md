@@ -81,6 +81,8 @@ either use **rpId `recurra.pro`**, so a wallet works on both.
    claim (sub, period) in Redis → Altana execute(session, RecurraBilling.pay(subId))  [ERC-8021 tagged]
    → USDT moves subscriber → plan payout, once per calendar period
    failure → grace (3 days, Telegram reminders) → paused; revoked key → cancelled
+ After a revoke the agent tries the charge again by simulation only (the relay's wallet_prepareCalls,
+   nothing signed or sent), at once and on the next due date, and keeps each refusal as proof it is blocked
  ERC-8004 identity: agentId 10173, card at /.well-known/agent-card.json
 ```
 

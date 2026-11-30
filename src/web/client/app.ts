@@ -4,13 +4,14 @@ import { ICON, skeleton } from "../parts.js";
 import { $, esc, keep, prose, short, scanAddr, scanTx, addrLink, fmtDate, periodWord, busy, api, cfg, type ApiPlan } from "./core.js";
 import { walletAddress, forgetWallet, balances, cancel, createPlan, updatePlan } from "./wallet.js";
 import {
-  usdt, friendly, say, problem, ext, txLink, addrText, fullAddr, chip, badge, copyButton, copyIcon, renderMe, showBalances,
+  usdt, fmtTimeUTC, friendly, say, problem, ext, txLink, addrText, fullAddr, chip, badge, copyButton, copyIcon, renderMe, showBalances,
   walletPrompt, bindWalletButtons, rail, paymentsChart,
 } from "./ui.js";
 
 type Charge = { at: number; subId: number; planId: number; wallet: string; period: number; amount: string; txHash: string; planName?: string };
 type SubView = {
-  id: number; status: string; lastError?: string; plan: ApiPlan; keyHash: string; grantTx?: string | null; lastPaid: number; lastPeriod: number;
+  id: number; status: string; lastError?: string; plan: ApiPlan; keyHash: string; grantTx?: string | null;
+  revokeTx?: string | null; refusals?: { at: number; source: "revoke" | "cron"; period?: number; code: string; message: string }[]; lastPaid: number; lastPeriod: number;
   nextChargeAt: number | null; endsAt: number; sessionExpiry: number; sessionPublicKey: Hex;
   permissions: { calls?: { to?: string; signature?: string }[]; spend?: { limit: string; period: string; token?: string }[] };
   charges: Charge[];
@@ -234,6 +235,25 @@ function bindPlans() {
 }
 
 // ---------- subscriptions ----------
+/** Revoked, and the agent's attempt with the key was refused: the proof it is blocked. */
+const blocked = (s: SubView) => s.status === "cancelled" && !!s.refusals?.length;
+const statusBadge = (s: SubView) => (blocked(s) ? `<span class="badge stop" translate="no">${ICON.cross}Agent blocked</span>` : badge(s.status));
+const refusalReason = (code: string) => (code === "KEY_NOT_AUTHORIZED" ? "The wallet no longer accepts this key." : "The charge was refused.");
+
+function blockedProof(s: SubView): string {
+  const tries = s.refusals ?? [];
+  const first = tries[0], later = tries.filter((r) => r.source === "cron");
+  const rows = [
+    s.revokeTx ? `<div><dt>Revoke transaction</dt><dd>${txLink(s.revokeTx)}</dd></div>` : "",
+    `<div><dt>Refused at</dt><dd>${esc(fmtTimeUTC(first.at))}</dd></div>`,
+    `<div><dt>Reason</dt><dd>${refusalReason(first.code)}<br><span class="mono" translate="no">${esc(first.code)}</span></dd></div>`,
+    ...later.map((r) => `<div><dt>Tried again on the due date</dt><dd>${esc(fmtTimeUTC(r.at))}: refused</dd></div>`),
+  ];
+  return `<div class="ticket mossy note"><h3 translate="no">Agent blocked</h3>
+    <p>You revoked the key. Then a charge was tried with it, and it was refused. It was a test only: nothing was sent.</p>
+    <dl class="kv">${rows.join("")}</dl></div>`;
+}
+
 /** Why the last payment failed, from the charger's error code. */
 function failure(s: SubView): string {
   const price = `${s.plan.priceUsdt} USDT`;
@@ -254,7 +274,9 @@ function explainStatus(s: SubView): string {
   if (s.status === "grace") return alert("The last payment failed. It is tried again every day for 3 days, then this subscription is paused.");
   // Resume cannot help once the approved amount is used up.
   if (s.status === "paused") return alert(s.lastError === "allowance_exhausted" ? "Payments have stopped." : "Payments have stopped. When the problem is fixed, select Resume payments.");
-  if (s.status === "cancelled") return `<p class="soft">The session key is revoked. Nobody can charge this subscription.</p>`;
+  if (blocked(s)) return blockedProof(s);
+  if (s.status === "cancelled")
+    return `<p class="soft">The session key is revoked. Nobody can charge this subscription.</p>${s.revokeTx ? `<div>${txLink(s.revokeTx)}</div>` : ""}`;
   if (s.status === "ended") return `<p class="soft">All the agreed periods are over. Nothing more will be charged.</p>`;
   return s.plan.active ? "" : `<p class="soft">The merchant has paused this plan. Nothing is charged while it is paused.</p>`;
 }
@@ -287,7 +309,7 @@ async function renderSubs(): Promise<string> {
     .map((s) => {
       const history = s.charges.map((c) => payRow(esc(fmtDate(c.at / 1000)), "", `${usdt(c.amount)} USDT`, txLink(c.txHash)));
       return `<article class="box" data-sub="${s.id}">
-        <div class="head"><div><h2>${keep(s.plan.name)}</h2><p class="soft">${planPrice(s.plan)}${keep(` · #${s.id}`)}</p></div>${badge(s.status)}</div>
+        <div class="head"><div><h2>${keep(s.plan.name)}</h2><p class="soft">${planPrice(s.plan)}${keep(` · #${s.id}`)}</p></div>${statusBadge(s)}</div>
         ${explainStatus(s)}
         ${rail(s)}
         <dl class="kv">
@@ -328,9 +350,10 @@ function bindSubs() {
         say(st, "Confirm with your passkey…");
         try {
           const tx = await cancel(s.sessionPublicKey);
-          done("The key is revoked. This subscription is cancelled.", tx);
           say(st, (sent = tx ? `Key revoked. Transaction: ${short(tx)}` : "Key revoked."), "ok");
-          await api(`/api/subscriptions/${id}/sync`, { method: "POST", body: "{}" });
+          say(st, `${sent}\nChecking that the key no longer works…`, "ok");
+          const r = await api<{ blocked: unknown }>(`/api/subscriptions/${id}/sync`, { method: "POST", body: JSON.stringify(tx ? { revokeTxHash: tx } : {}) });
+          done(r.blocked ? "The key is revoked. A test charge with it was refused." : "The key is revoked. This subscription is cancelled.", tx);
           data = null;
           void renderMe();
           await render();

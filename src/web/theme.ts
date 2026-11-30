@@ -108,6 +108,7 @@ ${CHIP_CSS}
 .badge.ok{background:var(--leaf)}.badge.ok i{background:currentColor}
 .badge.warn{background:var(--orange)}.badge.warn i{background:linear-gradient(90deg,currentColor 50%,transparent 0)}
 .badge.off{border-color:var(--rule);color:var(--soft)}
+.badge.stop{background:var(--moss);border-color:var(--moss);color:var(--yellow)}
 
 /* label and value rows */
 .kv{display:grid;margin:0;border-top:1px solid var(--moss)}

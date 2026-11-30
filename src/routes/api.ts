@@ -5,7 +5,8 @@
 //   POST /api/subscriptions              register a subscription the wallet just created on chain
 //   GET  /api/wallet/:addr               subscriber + merchant view of a wallet
 //   POST /api/subscriptions/:id/resume   retry a paused subscription
-//   POST /api/subscriptions/:id/sync     re-read chain state (e.g. after a revoke)
+//   POST /api/subscriptions/:id/sync     re-read chain state; after a revoke the agent tries to collect by
+//                                        simulation (nothing is sent) and records the refusal
 //   POST /api/telegram/link              one-time Telegram deep link for a wallet
 //   GET  /api/telegram/status/:addr      whether a Telegram chat gets this wallet's messages (yes or no)
 //
@@ -22,7 +23,7 @@ import {
   createLinkCode, saveSub, grantTxOf, chatOfWallet, type SubRecord,
 } from "../lib/store.js";
 import { billingStats } from "../lib/stats.js";
-import { resume } from "../agent/charger.js";
+import { resume, proveBlocked, notifyBlocked } from "../agent/charger.js";
 
 // ---------- plans (chain), cached per instance ----------
 let cache: { at: number; plans: Plan[] } | null = null;
@@ -34,6 +35,9 @@ export async function allPlans(fresh = false): Promise<Plan[]> {
   return plans;
 }
 export const invalidatePlans = () => void (cache = null);
+
+/** Pause between tries of the blocked check after a revoke. */
+const RETRY_MS = Number(process.env.BLOCKED_RETRY_MS ?? 3000);
 
 const planJson = (p: Plan) => ({ ...p, price: p.price.toString(), priceUsdt: formatUsdt(p.price) });
 
@@ -150,6 +154,7 @@ export function createApiApp() {
         const charges = await chargesOfSub(s.id, 24);
         return {
           id: s.id, status: s.status, lastError: s.lastError, plan: planJson(p), keyHash: s.keyHash, grantTx: grantTxOf(s),
+          revokeTx: s.revokeTx ?? null, refusals: s.refusals ?? [],
           lastPaid: on.lastPaid, lastPeriod: on.lastPeriod, cancelledOnChain: on.cancelled,
           nextChargeAt: s.status === "active" || s.status === "grace" ? nextChargeAt(p, on.lastPaid, on.lastPeriod, now) : null,
           endsAt: periodStart(p.period, on.lastPeriod + 1),
@@ -199,9 +204,40 @@ export function createApiApp() {
   app.post("/api/subscriptions/:id/sync", async (c) => {
     const rec = await getSub(Number(c.req.param("id")));
     if (!rec) return c.json({ error: "no such subscription" }, 404);
+    const b = await c.req.json<{ revokeTxHash?: unknown }>().catch(() => ({}) as { revokeTxHash?: unknown });
     const [on, has] = await Promise.all([chain().getSubscription(rec.id), chain().hasKey(rec.wallet, rec.keyHash)]);
-    if ((on.cancelled || !has) && rec.status !== "cancelled") await saveSub({ ...rec, status: "cancelled" });
-    return c.json({ ok: true, status: on.cancelled || !has ? "cancelled" : rec.status });
+
+    // The revoke tx the app reports is kept only if the chain shows this wallet revoking this key.
+    let revokeTx = rec.revokeTx;
+    if (!revokeTx && typeof b.revokeTxHash === "string" && /^0x[0-9a-fA-F]{64}$/.test(b.revokeTxHash)) {
+      try {
+        if (await chain().isRevoke(b.revokeTxHash as Hex, rec.wallet, rec.keyHash)) revokeTx = b.revokeTxHash as Hex;
+      } catch (e) {
+        console.warn(`[sync] sub ${rec.id}: could not check the revoke`, (e as Error)?.message);
+      }
+    }
+    const revoked = !has || !!revokeTx;
+    let next = rec;
+    if ((on.cancelled || revoked) && (rec.status !== "cancelled" || revokeTx !== rec.revokeTx)) {
+      next = { ...rec, status: "cancelled", ...(revokeTx ? { revokeTx } : {}) };
+      await saveSub(next);
+    }
+
+    // Right after a revoke, the agent tries to collect (simulation only) and must be refused.
+    // A key read can lag the revoke by a few seconds, so it tries up to 4 times.
+    let blocked = next.refusals?.find((r) => r.source === "revoke") ?? null;
+    if (revoked && !blocked) {
+      for (let i = 0; i < 4 && !blocked; i++) {
+        if (i) await new Promise((r) => setTimeout(r, RETRY_MS));
+        try {
+          ({ rec: next, refusal: blocked } = await proveBlocked(next, "revoke"));
+        } catch (e) {
+          console.warn(`[sync] sub ${rec.id}: blocked check failed`, (e as Error)?.message);
+        }
+      }
+      if (blocked) await notifyBlocked(next, (await allPlans())[next.planId]?.name ?? (await chain().getPlan(next.planId)).name);
+    }
+    return c.json({ ok: true, status: next.status, blocked });
   });
 
   app.post("/api/telegram/link", async (c) => {

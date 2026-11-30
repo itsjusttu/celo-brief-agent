@@ -15,7 +15,7 @@ import { chain, ChainError } from "../lib/chain.js";
 import { periodIndex, formatUsdt, periodName, type Plan } from "../lib/billing.js";
 import {
   listSubIds, getSub, saveSub, decrypt, claimPeriod, settleClaim, releaseClaim, getClaim, logCharge, chatOfWallet,
-  type SubRecord,
+  firstTime, type SubRecord, type Refusal,
 } from "../lib/store.js";
 import { sendTelegram } from "../lib/telegram.js";
 
@@ -34,12 +34,53 @@ async function notify(wallet: string, text: string) {
   if (chat) await sendTelegram(chat, text).catch((e) => console.error("telegram", e?.message));
 }
 
+export const BLOCKED_TEXT = "Revoked: the agent tried to collect and was refused on-chain. No further charges.";
+
+/**
+ * After a revoke the agent tries to collect once more, by simulation only (the relay prepares the
+ * charge; nothing is signed or sent). When the wallet no longer holds the key and the attempt is
+ * refused, the refusal is recorded as proof the agent is blocked.
+ */
+export async function proveBlocked(rec: SubRecord, source: Refusal["source"], period?: number): Promise<{ rec: SubRecord; refusal: Refusal | null }> {
+  const c = chain();
+  if (await c.hasKey(rec.wallet, rec.keyHash)) return { rec, refusal: null }; // not revoked (yet): nothing to prove
+  const session = deserializeSession(rec.serializedSession, signerFromPrivateKey(decrypt(rec.encSessionKey) as Hex));
+  const r = await c.tryPay(session, rec.id);
+  if (!r.refused) return { rec, refusal: null };
+  const refusal: Refusal = { at: Date.now(), source, ...(period !== undefined ? { period } : {}), code: r.code, message: r.message };
+  const latest = (await getSub(rec.id)) ?? rec;
+  const next = { ...latest, refusals: [...(latest.refusals ?? []), refusal].slice(-20) };
+  await saveSub(next);
+  return { rec: next, refusal };
+}
+
+/** Tells the subscriber once, whichever path saw the revoke first. */
+export async function notifyBlocked(rec: SubRecord, planName: string) {
+  if (!(await firstTime(`revoked:${rec.id}`))) return;
+  const tx = rec.revokeTx ? `\nRevoke transaction: https://celoscan.io/tx/${rec.revokeTx}` : "";
+  await notify(rec.wallet, `${BLOCKED_TEXT}\n${planName}${tx}`);
+}
+
+/** A revoked subscription on its due date: the agent tries again (simulation only) and records the refusal. */
+async function recheckBlocked(rec: SubRecord, nowMs: number): Promise<SubOutcome> {
+  const c = chain();
+  const on = await c.getSubscription(rec.id);
+  const plan = await c.getPlan(on.planId);
+  const current = periodIndex(plan.period, Math.floor(nowMs / 1000));
+  if (current > on.lastPeriod || on.lastPaid >= current) return { kind: "skipped", why: "cancelled" };
+  if (rec.refusals?.some((r) => r.source === "cron" && r.period === current)) return { kind: "skipped", why: "cancelled, refusal already recorded" };
+  const { rec: next, refusal } = await proveBlocked(rec, "cron", current);
+  if (refusal) await notifyBlocked(next, plan.name); // only when the revoke-time check never ran
+  return { kind: "skipped", why: refusal ? `blocked: ${refusal.code}` : "cancelled" };
+}
+
 const planLine = (p: Plan) => `${p.name}, ${formatUsdt(p.price)} USDT/${periodName(p.period)}`;
 
 /** One subscription, one attempt. Never throws. */
 export async function chargeOne(rec: SubRecord, nowMs = Date.now()): Promise<SubOutcome> {
   const c = chain();
   try {
+    if (rec.status === "cancelled" && (rec.revokeTx || rec.refusals?.length)) return await recheckBlocked(rec, nowMs);
     if (rec.status === "cancelled" || rec.status === "ended" || rec.status === "paused") return { kind: "skipped", why: rec.status };
     const on = await c.getSubscription(rec.id);
     const plan = await c.getPlan(on.planId);
@@ -61,9 +102,13 @@ export async function chargeOne(rec: SubRecord, nowMs = Date.now()): Promise<Sub
     }
     if (!plan.active) return { kind: "skipped", why: "plan paused by merchant" };
     if (!(await c.hasKey(rec.wallet, rec.keyHash))) {
-      await saveSub({ ...rec, status: "cancelled" });
-      await notify(rec.wallet, `🛑 ${plan.name}: the agent's key was revoked, so the subscription is cancelled. No further charges.`);
-      return { kind: "skipped", why: "session revoked" };
+      // Revoked outside the app: cancel, then try the charge by simulation and keep the refusal.
+      const cancelled: SubRecord = { ...rec, status: "cancelled" };
+      await saveSub(cancelled);
+      const { rec: next, refusal } = await proveBlocked(cancelled, "cron", current).catch(() => ({ rec: cancelled, refusal: null }));
+      if (refusal) await notifyBlocked(next, plan.name);
+      else if (await firstTime(`revoked:${rec.id}`)) await notify(rec.wallet, `${plan.name}: the key was revoked, so the subscription is cancelled. No further charges.`);
+      return { kind: "skipped", why: refusal ? `session revoked, blocked: ${refusal.code}` : "session revoked" };
     }
 
     // Claim this period. A stale pending claim is safe to retry here: the chain just said this

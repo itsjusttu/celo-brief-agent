@@ -64,7 +64,8 @@ export function createCronApp() {
         const p = await chain().getPlan(s.planId);
         const period = periodIndex(p.period, now);
         const claim = await getClaim(s.id, period);
-        return { id: s.id, planId: s.planId, wallet: s.wallet, status: s.status, period, claim: claim?.state ?? null, txHash: claim?.txHash, lastError: s.lastError };
+        return { id: s.id, planId: s.planId, wallet: s.wallet, status: s.status, period, claim: claim?.state ?? null, txHash: claim?.txHash, lastError: s.lastError,
+          ...(s.revokeTx ? { revokeTx: s.revokeTx } : {}), ...(s.refusals?.length ? { refusals: s.refusals } : {}) };
       }),
     );
     const count = (k: string) => rows.filter((r) => r.status === k).length;

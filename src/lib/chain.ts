@@ -7,6 +7,9 @@ import { BILLING_ABI, ERC20_ABI, type OnchainSub, type Plan } from "./billing.js
 export type ChargedEvent = { subId: number; planId: number; subscriber: Address; period: number; amount: bigint };
 export type SubscribedEvent = { subId: number; planId: number; subscriber: Address; keyHash: Hex; firstPeriod: number; lastPeriod: number };
 
+/** The agent trying a charge by simulation: refused (with why), or the charge would have gone through. */
+export type TryPayResult = { refused: false } | { refused: true; code: string; message: string };
+
 export type BillingLog = { kind: "subscribed"; subscriber: Address } | { kind: "charged"; amount: bigint };
 
 export class ChainError extends Error {
@@ -26,6 +29,13 @@ export type ChainPort = {
   billingEvents(txHash: Hex): Promise<{ subscribed: SubscribedEvent[]; charged: ChargedEvent[] }>;
   /** True when this transaction succeeded and, in it, the wallet itself authorized this key. Throws when it can't be read. */
   isGrant(txHash: Hex, wallet: Address, keyHash: Hex): Promise<boolean>;
+  /** True when this transaction succeeded and, in it, the wallet itself revoked this key. Throws when it can't be read. */
+  isRevoke(txHash: Hex, wallet: Address, keyHash: Hex): Promise<boolean>;
+  /**
+   * Asks the relay to prepare pay(subId) under the session (wallet_prepareCalls): a simulation that
+   * signs and sends nothing. Throws ChainError("network") when the answer says nothing either way.
+   */
+  tryPay(session: Session, subId: number): Promise<TryPayResult>;
   blockNumber(): Promise<number>;
   /** RecurraBilling's Subscribed and Charged events in a block range (both ends included, at most 5,000 blocks). */
   billingLogs(from: number, to: number): Promise<BillingLog[]>;
@@ -38,6 +48,22 @@ const AUTHORIZED = toEventSelector("Authorized(bytes32,(uint40,uint8,bool,bytes)
 /** True when one of the logs is `wallet` authorizing the key `keyHash`. */
 export const authorizesKey = (logs: readonly { address: Address; topics: readonly Hex[] }[], wallet: Address, keyHash: Hex) =>
   logs.some((l) => isAddressEqual(l.address, wallet) && l.topics[0] === AUTHORIZED && l.topics[1]?.toLowerCase() === keyHash.toLowerCase());
+
+/** Emitted by the wallet when it revokes a key; the key hash is indexed. */
+const REVOKED = toEventSelector("Revoked(bytes32)");
+/** True when one of the logs is `wallet` revoking the key `keyHash`. */
+export const revokesKey = (logs: readonly { address: Address; topics: readonly Hex[] }[], wallet: Address, keyHash: Hex) =>
+  logs.some((l) => isAddressEqual(l.address, wallet) && l.topics[0] === REVOKED && l.topics[1]?.toLowerCase() === keyHash.toLowerCase());
+
+/** The relay's answer to a key the wallet does not hold (never granted, or revoked): "Key hash 0x… is unknown". */
+export function classifyRefusal(e: unknown): TryPayResult {
+  const msg = String((e as Error)?.message ?? e);
+  if (/key hash 0x[0-9a-f]{64} is unknown/i.test(msg)) return { refused: true, code: "KEY_NOT_AUTHORIZED", message: msg.split(". Try again")[0].slice(0, 200) };
+  const ae = altanaErrorOf(e);
+  const code = ae?.code && ae.code !== "unknown" ? ae.code : classifyRevert(msg);
+  if (code === "network") throw new ChainError("network", msg.slice(0, 300));
+  return { refused: true, code, message: msg.slice(0, 200) };
+}
 
 // No `chain` on the public client: viem's celo formatters don't fit the SDK's generic PublicClient type.
 const pub = createPublicClient({ transport: http(cfg.rpc) });
@@ -70,6 +96,22 @@ export const realChain: ChainPort = {
   },
   async hasKey(wallet, keyHash) {
     return accountHasKey(pub as any, wallet, keyHash);
+  },
+  async isRevoke(txHash, wallet, keyHash) {
+    const r = await pub.waitForTransactionReceipt({ hash: txHash, timeout: 15_000, pollingInterval: 1_500 });
+    return r.status === "success" && revokesKey(r.logs, wallet, keyHash);
+  },
+  async tryPay(session, subId) {
+    try {
+      await altana().quoteExecute({
+        session,
+        calls: [{ to: cfg.billing, value: 0n, data: encodeFunctionData({ abi: BILLING_ABI, functionName: "pay", args: [BigInt(subId)] }) }],
+        feeToken: zeroAddress,
+      });
+      return { refused: false };
+    } catch (e) {
+      return classifyRefusal(e);
+    }
   },
   async isGrant(txHash, wallet, keyHash) {
     const r = await pub.waitForTransactionReceipt({ hash: txHash, timeout: 10_000, pollingInterval: 1_500 });

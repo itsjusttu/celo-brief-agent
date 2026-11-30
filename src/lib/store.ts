@@ -40,6 +40,19 @@ export type SubRecord = {
   failingPeriod?: number;
   lastError?: string;
   lastReminderAt?: number;
+  /** The transaction that revoked the key, checked on chain when the app reports it. */
+  revokeTx?: Hex;
+  /** Charges the agent tried after the revoke, by simulation only, and that were refused: the proof it is blocked. */
+  refusals?: Refusal[];
+};
+
+export type Refusal = {
+  at: number; // ms
+  /** "revoke": right after the subscriber revoked. "cron": a daily run on a due date. */
+  source: "revoke" | "cron";
+  period?: number;
+  code: string;
+  message: string;
 };
 
 export type ChargeLog = {
@@ -164,6 +177,11 @@ export async function releaseClaim(subId: number, period: number) {
 }
 export async function getClaim(subId: number, period: number): Promise<ClaimState | null> {
   return redis().get<ClaimState>(`${P}claim:${subId}:${period}`);
+}
+
+/** True the first time it is asked for this name, false after: for things that must happen once. */
+export async function firstTime(name: string): Promise<boolean> {
+  return (await redis().set(`${P}once:${name}`, Date.now(), { nx: true })) === "OK";
 }
 
 // ---------- Telegram ----------

@@ -11,6 +11,9 @@ export const usdt = (base: bigint | string) => {
   return frac ? `${whole}.${frac}` : `${whole}`;
 };
 export const nowSec = () => Math.floor(Date.now() / 1000);
+/** A moment, in UTC like the billing periods: "30 Nov 2026, 08:12 UTC". */
+export const fmtTimeUTC = (ms: number) =>
+  `${new Date(ms).toLocaleString("en-GB", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })} UTC`;
 
 // ---------- messages ----------
 /** explain(), plus plain words for errors of the browser, the passkey prompt and the server. */
