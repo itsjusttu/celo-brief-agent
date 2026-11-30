@@ -34,7 +34,7 @@ async function notify(wallet: string, text: string) {
   if (chat) await sendTelegram(chat, text).catch((e) => console.error("telegram", e?.message));
 }
 
-const planLine = (p: Plan) => `${p.name} — ${formatUsdt(p.price)} USDT/${periodName(p.period)}`;
+const planLine = (p: Plan) => `${p.name}, ${formatUsdt(p.price)} USDT/${periodName(p.period)}`;
 
 /** One subscription, one attempt. Never throws. */
 export async function chargeOne(rec: SubRecord, nowMs = Date.now()): Promise<SubOutcome> {
@@ -107,7 +107,7 @@ export async function chargeOne(rec: SubRecord, nowMs = Date.now()): Promise<Sub
     return { kind: "charged", txHash };
   } catch (e) {
     // A chain/Redis read failed. If it happened after the claim, the claim stays "pending" and a
-    // later run retries it once stale — safe, because that run re-reads lastPaid from the chain first.
+    // later run retries it once stale. That is safe, because that run re-reads lastPaid from the chain first.
     return { kind: "failed", code: "read_failed", note: String((e as Error)?.message ?? e).slice(0, 300) };
   }
 }

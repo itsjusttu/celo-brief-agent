@@ -171,7 +171,7 @@ function safety(): string {
 // ---------- 5. live totals ----------
 
 function totals(): string {
-  const stat = (name: string, label: string) => `<div><dt>${label}</dt><dd translate="no" data-stat="${name}">–</dd></div>`;
+  const stat = (name: string, label: string) => `<div><dt>${label}</dt><dd translate="no" data-stat="${name}">…</dd></div>`;
   return `
 <section class="sec totals">
   <div class="yellow" id="stats" data-in>
@@ -184,7 +184,7 @@ function totals(): string {
       ${stat("collected", `Total collected${keep(" (USDT)")}`)}
       ${stat("charges", "Payments collected")}
     </dl>
-    <p class="lbl src"><span>Read at block<span translate="no">: <span data-stat="block">–</span></span></span><a href="https://celoscan.io/address/${esc(cfg.billing)}#events" ${ext}>See the events ${ICON.out}</a></p>
+    <p class="lbl src"><span>Read at block<span translate="no">: <span data-stat="block">…</span></span></span><a href="https://celoscan.io/address/${esc(cfg.billing)}#events" ${ext}>See the events ${ICON.out}</a></p>
     <p class="failed" role="status" hidden>The totals could not be loaded right now. The contract’s events show the same data.</p>
   </div>
 </section>`;

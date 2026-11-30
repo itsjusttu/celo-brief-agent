@@ -1,5 +1,5 @@
 // public/*.js are committed: Vercel's Hono preset serves public/ from the repo, not files the
-// build step writes. This fails when a committed bundle is stale — run `npm run build` and commit.
+// build step writes. This fails when a committed bundle is stale: run `npm run build` and commit.
 //   npm run check:bundle
 import { build } from "esbuild";
 import { readFileSync } from "node:fs";

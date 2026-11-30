@@ -1,4 +1,4 @@
-# RecurraBilling — security model, assumptions, known limits
+# RecurraBilling: security model, assumptions, known limits
 
 `contracts/src/RecurraBilling.sol` lets a subscriber's own Altana wallet pay a merchant in USDT
 once per calendar week or month, for an agreed number of periods, with charges after the first
@@ -10,7 +10,7 @@ one sent by Recurra's agent under a session key the subscriber granted.
 | Superseded (v1) | `0xDb3Af71bF8Ab1b3d49B6f30cAEa769653f3C4008`, source = commit `ffb36be`; never had subscriptions. v2 adds `startNow`, a token-code check, payout checks and the account check in `subscribe` |
 | Token | USDT on Celo `0x48065fbBE25f71C9282ddf5e1cD6D6A887483D5e` (immutable) |
 | Owner / admin / upgrade | none |
-| Funds held | none — every charge is `transferFrom(subscriber, payout, price)` |
+| Funds held | none: every charge is `transferFrom(subscriber, payout, price)` |
 
 ## 1. What each party can do
 
@@ -23,7 +23,7 @@ one sent by Recurra's agent under a session key the subscriber granted.
 | `cancel(subId)` | the subscriber's wallet | stops all future charges |
 | views | anyone | `getPlan`, `getSubscription`, `isDue`, `periodIndex`, `periodStart`, counts |
 
-Nobody else — not Recurra's server, not the merchant, not another key of the same wallet — can
+Nobody else (not Recurra's server, not the merchant, not another key of the same wallet) can
 make `pay` succeed.
 
 ## 2. How a charge is bounded
@@ -35,8 +35,8 @@ A charge happens only if **all** of these hold, each enforced on chain:
    current calendar period is later than the last charged one and not after the agreed last
    period. The amount is the plan's fixed price; the recipient is the plan's fixed payout.
 2. **Altana account (IthacaAccount)**: the session key exists, is not revoked or expired, may
-   call `RecurraBilling.pay` (its only allowlisted call), and the batch's USDT outflow —
-   `max(amounts in calldata, balance decrease)`, so a `transferFrom` pull counts — stays within
+   call `RecurraBilling.pay` (its only allowlisted call), and the batch's USDT outflow
+   (`max(amounts in calldata, balance decrease)`, so a `transferFrom` pull counts) stays within
    the key's cap for the current period (`price` per week or month). Approvals made under the
    session are reset after the batch.
 3. **The subscriber's allowance** to RecurraBilling (set by the passkey at checkout to
@@ -60,7 +60,7 @@ Periods are UTC calendar periods, identical to the ones Altana's spend caps rese
   algorithm (Gregorian leap rule: 2000 and 2028 are leap years, 2100 is not).
 
 `testFuzz_fork_periodsMatchAltanaSpendPeriods` compares `periodStart(periodIndex(t))` with the
-real account's `startOfSpendPeriod(t, Week|Month)` for random `t` in 2000–2200 on a Celo mainnet
+real account's `startOfSpendPeriod(t, Week|Month)` for random `t` between the years 2000 and 2200 on a Celo mainnet
 fork; unit tests compare month indices with an independent year/month walk and check 28/29/30/31-day
 months, Sunday→Monday and Jan 31→Feb 1→Feb 29→Mar 1 transitions.
 

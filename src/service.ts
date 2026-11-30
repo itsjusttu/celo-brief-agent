@@ -1,4 +1,4 @@
-// The whole service as one Hono app — runs as Vercel Functions (src/index.ts) or locally (src/dev.ts).
+// The whole service as one Hono app. It runs as Vercel Functions (src/index.ts) or locally (src/dev.ts).
 // (Not named src/app.ts: Vercel would try it as the zero-config entry.)
 //   /                               landing page
 //   /app                            the app (dashboard, plans, subscriptions, profile, help)

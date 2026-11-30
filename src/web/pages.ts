@@ -9,7 +9,7 @@ import { solidSvg } from "./landing/solid.js";
 import { landingPage } from "./landing/page.js";
 
 const ABOUT =
-  "Merchants bill weekly or monthly in USDT on Celo. An agent collects each payment from the subscriber's own wallet — under a cap the chain enforces, cancellable in one transaction.";
+  "Merchants bill weekly or monthly in USDT on Celo. An agent collects each payment from the subscriber's own wallet, under a cap the chain enforces. Cancel in one transaction.";
 
 export type PageCfg = {
   /** Canonical public origin of the landing page (https://recurra.pro). */
@@ -38,7 +38,7 @@ function shell(page: string, title: string, body: string, canonical: string, ext
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#F1F6EC">
-<title>${esc(title)}</title>
+<title translate="no">${esc(title)}</title>
 <meta name="description" content="${esc(ABOUT)}">
 <link rel="icon" href="/logo.png">
 <link rel="preload" href="/fonts/bricolage-latin.woff2" as="font" type="font/woff2" crossorigin>
@@ -67,7 +67,7 @@ const topBar = () => `
 function appPage(): string {
   const tab = (id: keyof typeof ICON, label: string) => `<a href="#${id}" data-tab="${id}">${ICON[id]}<span>${label}</span></a>`;
   // One menu: a sidebar on wide screens, a tab bar at the bottom on phones.
-  return shell("app", "Recurra — App", `
+  return shell("app", "Recurra app", `
 ${topBar()}
 <div class="shell">
   <nav class="side" aria-label="App">
@@ -79,16 +79,16 @@ ${topBar()}
 }
 
 function checkoutPage(planId: number): string {
-  return shell("checkout", "Recurra — Subscribe", `
+  return shell("checkout", "Recurra checkout", `
 ${topBar()}
 <main class="co" id="view" data-plan="${planId}">${skeleton("checkout")}</main>`, appHref(`/s/${planId}`));
 }
 
 /**
  * Which site a request is for, from its host:
- *   "landing" — PUBLIC_URL's host (and its www.): the landing page; app paths move to the app host
- *   "app"     — APP_URL's host: the app at "/", checkout at /s/:id
- *   "any"     — anything else (the original *.vercel.app host, local dev): every page, as before,
+ *   "landing": PUBLIC_URL's host (and its www.): the landing page; app paths move to the app host
+ *   "app":     APP_URL's host: the app at "/", checkout at /s/:id
+ *   "any":     anything else (the original *.vercel.app host, local dev): every page, as before,
  *               so passkeys created there keep working there
  */
 function site(c: Context): "landing" | "app" | "any" {

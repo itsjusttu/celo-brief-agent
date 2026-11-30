@@ -53,7 +53,7 @@ async function checkTag(hash: Hex, what: string) {
   const t = await verifyTx({ client: pub, hash });
   const ok = t?.codes.includes(codes[1]) ?? false;
   console.log(`  ${what} tag: ${t?.codes.join(",") ?? "none"} ${ok ? "✅" : "❌"}`);
-  if (!ok) throw new Error(`${what} is not tagged — stop and fix before sending anything else`);
+  if (!ok) throw new Error(`${what} is not tagged. Stop and fix it before sending anything else`);
 }
 
 const [balance, gasPrice] = await Promise.all([pub.getBalance({ address: account.address }), pub.getGasPrice()]);

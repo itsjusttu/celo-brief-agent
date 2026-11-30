@@ -30,8 +30,8 @@ let signer: Signer | null = saved ? signerFromPasskey(saved.credential) : null;
 
 /**
  * Passkeys on the Recurra hosts use rpId "recurra.pro", so one passkey works on recurra.pro and
- * app.recurra.pro. Anywhere else (the original *.vercel.app host, localhost) the browser default —
- * the page hostname — stays, so passkeys created there keep working there. A stored credential
+ * app.recurra.pro. Anywhere else (the original *.vercel.app host, localhost) the browser default
+ * (the page hostname) stays, so passkeys created there keep working there. A stored credential
  * carries its own rpId for signing.
  */
 const rpId = (() => {
@@ -119,8 +119,8 @@ const pendingKey = (planId: number) => `rc:pending:${planId}:${saved?.address}`;
 /**
  * Grant the agent a key for this plan, then approve + subscribe in one passkey transaction
  * (which charges the first period). Until the server has it, the granted key is kept in this
- * tab's sessionStorage, so a retry neither pays the KeyStore fee again nor — once the subscribe
- * transaction went through — subscribes twice. That key can only call pay() for a subscription
+ * tab's sessionStorage, so a retry neither pays the KeyStore fee again nor, once the subscribe
+ * transaction went through, subscribes twice. That key can only call pay() for a subscription
  * recorded with it, so before subscribe() it can do nothing at all.
  */
 export async function subscribe(p: ApiPlan, periods: number, startNow: boolean, onStep: (s: "grant" | "sub" | "save") => void) {

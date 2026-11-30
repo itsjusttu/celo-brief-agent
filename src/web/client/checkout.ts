@@ -1,4 +1,4 @@
-// /s/:planId — the public checkout for one plan.
+// /s/:planId: the public checkout for one plan.
 import { periodIndex, periodStart, sessionExpiryFor } from "../../lib/billing.js";
 import { ICON } from "../parts.js";
 import { $, esc, keep, prose, fmtDate, periodWord, status, busy, api, cfg, scanAddr, type ApiPlan } from "./core.js";
@@ -119,8 +119,8 @@ function render() {
         : `<p class="soft">${prose("A smart wallet, secured on this device with a passkey.")}</p>${walletButtons()}`)}
       ${step(2, "co-s2", "Add funds", addr ? "now" : "", `
         <table class="needs"><thead><tr><th scope="col"><span class="vh">Token</span></th><th class="lbl" scope="col">You need</th><th class="lbl" scope="col">Wallet balance</th></tr></thead><tbody>
-          <tr><td><span translate="no">USDT</span><small id="co-when-usdt">${usdtWhen(p)}</small></td><td translate="no">${esc(p.priceUsdt)}</td><td translate="no" id="co-usdt">${addr ? "…" : "—"}</td></tr>
-          <tr><td><span translate="no">CELO</span><small>Key registration fee and network fees</small></td><td translate="no" id="co-celo-need">~20</td><td translate="no" id="co-celo">${addr ? "…" : "—"}</td></tr>
+          <tr><td><span translate="no">USDT</span><small id="co-when-usdt">${usdtWhen(p)}</small></td><td translate="no">${esc(p.priceUsdt)}</td><td translate="no" id="co-usdt">${addr ? "…" : "No wallet yet"}</td></tr>
+          <tr><td><span translate="no">CELO</span><small>Key registration fee and network fees</small></td><td translate="no" id="co-celo-need">~20</td><td translate="no" id="co-celo">${addr ? "…" : "No wallet yet"}</td></tr>
         </tbody></table>
         <p class="soft small">${prose(addr ? "Transfer these amounts to your wallet address above, from your own exchange account or wallet. Network: Celo." : "Create your wallet first. Then top it up with these amounts, from your own exchange account or wallet. Network: Celo.")}</p>
         ${addr ? `<div id="co-need" class="status hidden" role="status"></div>
@@ -157,7 +157,7 @@ async function refreshFunds() {
   } catch {
     if (mine !== asked) return;
     showBalances(null);
-    $("#co-usdt").textContent = $("#co-celo").textContent = "—";
+    $("#co-usdt").textContent = $("#co-celo").textContent = "Unavailable";
     usdtLine = "We can't read your balances right now. Wait a moment, then refresh.";
   }
   const usdtIsError = (startNow && !!usdtLine) || !read;
@@ -213,10 +213,10 @@ function bind() {
         const r = await subscribe(p, periods, chosen, (s) =>
           say(
             st,
-            s === "grant" ? "Step 1/2: grant a key to the agent — confirm the passkey…"
+            s === "grant" ? "Step 1/2: grant a key to the agent. Confirm the passkey…"
             : s === "save" ? "Saving…"
-            : chosen ? "Step 2/2: approve and pay the first period — confirm the passkey…"
-            : "Step 2/2: approve and subscribe — confirm the passkey…",
+            : chosen ? "Step 2/2: approve and pay the first period. Confirm the passkey…"
+            : "Step 2/2: approve and subscribe. Confirm the passkey…",
           ),
         );
         done = { txHash: r.txHash, telegramLink: r.telegramLink, startNow: chosen, firstChargeAt: chosen ? nowSec() : currentPeriodEnd(p) };
@@ -246,7 +246,7 @@ export async function startCheckout() {
   }
   periods = plan.period === 0 ? 8 : 12;
   startNow = defaultStartNow(plan);
-  document.title = `${plan.name} — Recurra`;
+  document.title = `${plan.name} · Recurra`;
   document.querySelector("title")!.translate = false; // a plan name, like the one on the page
   render();
 }

@@ -86,7 +86,7 @@ document.addEventListener("click", async (ev) => {
 type Balances = Awaited<ReturnType<typeof balances>>;
 export function showBalances(b: Balances | null) {
   const el = document.querySelector("#me .bal");
-  if (el) el.innerHTML = b ? `<span><b>${esc(b.usdtText)}</b> USDT</span><span><b>${esc(b.celoText)}</b> CELO</span>` : `<span>— USDT</span><span>— CELO</span>`;
+  if (el) el.innerHTML = b ? `<span><b>${esc(b.usdtText)}</b> USDT</span><span><b>${esc(b.celoText)}</b> CELO</span>` : `<span>Balance unavailable</span>`;
 }
 /** Draws the header, and reads the balances again. */
 export async function renderMe(): Promise<void> {
@@ -128,7 +128,7 @@ export function bindWalletButtons(then: () => unknown) {
         if (st) say(st, friendly(e), "err");
       }
     });
-  document.querySelector("#w-create")?.addEventListener("click", go(createWallet, "Creating your wallet — confirm the passkey…"));
+  document.querySelector("#w-create")?.addEventListener("click", go(createWallet, "Creating your wallet. Confirm the passkey…"));
   document.querySelector("#w-recover")?.addEventListener("click", go(recoverWallet, "Pick your wallet's passkey…"));
 }
 

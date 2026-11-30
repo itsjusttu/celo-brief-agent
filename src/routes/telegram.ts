@@ -52,7 +52,7 @@ export function createTelegramApp() {
         const lines = await Promise.all(
           subs.map(async (s) => {
             const p = await chain().getPlan(s.planId);
-            return `• ${p.name}: ${formatUsdt(p.price)} USDT/${periodName(p.period)} — ${s.status}`;
+            return `• ${p.name}: ${formatUsdt(p.price)} USDT/${periodName(p.period)}, ${s.status}`;
           }),
         );
         return sendTelegram(chatId, `Your subscriptions:\n${lines.join("\n")}\n\nManage them: ${appUrl}/#subscriptions`);

@@ -58,6 +58,6 @@ console.log("tx", hash);
 const rcpt = await pub.waitForTransactionReceipt({ hash });
 const [ev] = parseEventLogs({ abi, logs: rcpt.logs, eventName: "Registered" });
 console.log("status ", rcpt.status);
-console.log("agentId", ev ? ev.args.agentId.toString() : "(Registered event not found — check celoscan)");
+console.log("agentId", ev ? ev.args.agentId.toString() : "(Registered event not found: check celoscan)");
 const tag = await verifyTx({ client: pub, hash });
 console.log("tag    ", tag?.codes.join(",") ?? "❌ none");

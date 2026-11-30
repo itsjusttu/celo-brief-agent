@@ -1,5 +1,5 @@
 // Upstash Redis store (Vercel Marketplace). Session keys are encrypted at rest (AES-256-GCM).
-// Never JSON.stringify an Altana Session — use serializeSession().
+// Never JSON.stringify an Altana Session: use serializeSession().
 //
 // The chain is the source of truth for plans, subscriptions and what was paid (RecurraBilling).
 // Redis holds what the chain cannot: the encrypted session key the agent charges with, the
@@ -12,7 +12,7 @@
 //   psubs:{planId}           SET of subscription ids of a plan
 //   charges:{planId}         LIST of ChargeLog, newest first (merchant dashboard)
 //   scharges:{subId}         LIST of ChargeLog, newest first (subscriber history)
-//   claim:{subId}:{period}   charge claim for one period — the anti double-charge guard (see claimPeriod)
+//   claim:{subId}:{period}   charge claim for one period, the anti double-charge guard (see claimPeriod)
 //   chat:{chatId}            -> wallet          (Telegram -> wallet)
 //   wchat:{wallet}           -> chatId          (wallet -> Telegram)
 //   link:{code}              -> wallet          (one-time Telegram deep-link code, 24 h)
@@ -142,7 +142,7 @@ export async function chargesOfSub(subId: number, n = 50): Promise<ChargeLog[]> 
 //   pending -> a charge is (or was) being sent. If the function died mid-send we cannot know
 //              whether it landed, so a stale "pending" is NEVER retried automatically; it shows up
 //              in /api/cron/status. (The contract refuses a second charge for the same period
-//              anyway — this guard keeps us from even asking.)
+//              anyway. This guard keeps us from even asking.)
 //   ok      -> charged this period.
 //   failed  -> failed this period for a reason a retry today won't fix; the next run may retry
 //              (released at the start of each run while the subscription is in grace).

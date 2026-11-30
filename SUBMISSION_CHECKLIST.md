@@ -1,4 +1,4 @@
-# Checklist nộp bài — Agents Open for Business (hạn: 7/12, 09:00 GMT = 16:00 giờ VN)
+# Checklist nộp bài: Agents Open for Business (hạn 7/12, 09:00 GMT = 16:00 giờ VN)
 
 ## Đăng ký (làm ngay)
 - [ ] Đăng ký trên loops.house/agents-open-for-business, nhận mã celo_xxxx rồi điền vào `CELO_ASSIGNED_CODE`

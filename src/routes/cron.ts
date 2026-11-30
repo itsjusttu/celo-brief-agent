@@ -1,4 +1,4 @@
-// Vercel Cron: GET /api/cron/daily at 01:00 UTC (Hobby fires anywhere in 01:00–01:59).
+// Vercel Cron: GET /api/cron/daily at 01:00 UTC (on Hobby it fires at any time between 01:00 and 01:59).
 //
 // Time limit: a Hobby function lives at most 300 s (maxDuration in vercel.json). So each invocation:
 //   1. answers 202 right away and does the work in waitUntil (the cron caller never times out),

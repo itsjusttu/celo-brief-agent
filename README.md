@@ -1,7 +1,7 @@
-# Recurra — USDT subscriptions on Celo, collected by an agent you can switch off in one transaction
+# Recurra: USDT subscriptions on Celo, collected by an agent you can switch off in one transaction
 
 **Problem.** Crypto has no "subscribe" button. Merchants chase invoices every period, subscribers
-have to remember to pay, and the usual workaround — an unlimited token approval to an app — lets
+have to remember to pay, and the usual workaround, an unlimited token approval to an app, lets
 that app take everything.
 
 **Recurra.** A merchant creates a plan (name, USDT price, weekly or monthly) and shares a checkout
@@ -10,7 +10,7 @@ grants Recurra's agent a session key that can do exactly one thing: pay *this* p
 price per period, until the last period they chose. Each period the agent collects once. Cancel =
 revoke the key, one transaction.
 
-Built for Loops House × Celo "Agents Open for Business" — **Altana Smart Agentic Wallets** track.
+Built for the Loops House × Celo hackathon "Agents Open for Business", in the **Altana Smart Agentic Wallets** track.
 
 ## Live demo
 
@@ -102,7 +102,7 @@ is compromised. The third runs on our server and only prevents wasted attempts:
 
 | Layer | Guarantee | Where |
 |---|---|---|
-| **RecurraBilling** | `pay(subId)` charges the plan's **fixed price** to the plan's **fixed payout**, **once per calendar period**, never a missed period later, never after the last agreed period — and only when the subscriber's wallet runs it **under the session key recorded at subscribe time** (`getContextKeyHash()`). Revoking that key ends the subscription: no other key of the wallet can pay it. No owner, no upgrades, holds no funds. | [`contracts/src/RecurraBilling.sol`](contracts/src/RecurraBilling.sol) |
+| **RecurraBilling** | `pay(subId)` charges the plan's **fixed price** to the plan's **fixed payout**, **once per calendar period**, never a missed period later, never after the last agreed period, and only when the subscriber's wallet runs it **under the session key recorded at subscribe time** (`getContextKeyHash()`). Revoking that key ends the subscription: no other key of the wallet can pay it. No owner, no upgrades, holds no funds. | [`contracts/src/RecurraBilling.sol`](contracts/src/RecurraBilling.sol) |
 | **Altana account** (IthacaAccount) | The session can only call `RecurraBilling.pay`; its USDT spend cap is the plan price per week/month and counts **any balance decrease** during the batch, including a contract pulling with `transferFrom`; approvals a session makes are reset after the batch; the key expires after the last period. | session grant in [`src/web/client/wallet.ts`](src/web/client/wallet.ts) |
 | **Charger** | One Redis claim per (subscription, period) before sending, so overlapping cron runs never even send twice; the chain is re-read before every attempt. | [`src/agent/charger.ts`](src/agent/charger.ts) |
 
@@ -122,23 +122,23 @@ next week; a second charge in the same week reverts (`AlreadyPaid`); **the Altan
 an over-cap pull** (`ExceededSpendLimit(USDT)`); another session of the same wallet cannot pay
 (`WrongSessionKey`); revoked and expired keys cannot pay; the session cannot call `USDT.transfer`
 (`UnauthorizedCall`); nothing after the last period; the contract's calendar equals the account's
-own `startOfSpendPeriod` (fuzzed 2000–2200) and month ends / leap day work under a real Month cap.
+own `startOfSpendPeriod` (fuzzed over the years 2000 to 2200) and month ends / leap day work under a real Month cap.
 
 ## On-chain proof (Celo mainnet)
 
 | What | Transaction / address |
 |---|---|
-| ERC-8004 identity, **agentId 10173** | [`0x450f8927…7fdacf`](https://celoscan.io/tx/0x450f8927e568ec8c3fba194403351e626f465c2b869cf9c6b228841e937fdacf) — owner = agent wallet `0x4De2308D558E01B0Aa1b5371A4d0b26D2e2988d1` |
-| ERC-8004 agent URI → `recurra.pro` | [`0xf8170c27…6d76`](https://celoscan.io/tx/0xf8170c2780cfca93bd9a4e774aa3ead68f564ae5fc3498d6930569fb91b46d76) — `setAgentURI(10173, …)` (tagged); `tokenURI(10173)` = [`https://recurra.pro/.well-known/agent-card.json`](https://recurra.pro/.well-known/agent-card.json), read back from chain |
-| **RecurraBilling v2** (live) | [`0xb8F00170432a7C268e9f84AFbaC9c48025327822`](https://celoscan.io/address/0xb8F00170432a7C268e9f84AFbaC9c48025327822) — [Sourcify match](https://repo.sourcify.dev/42220/0xb8F00170432a7C268e9f84AFbaC9c48025327822); deploy tx [`0xaa33e58e…c002c9`](https://celoscan.io/tx/0xaa33e58e34bac7886905022e6e2361c4aba567721f458e580e52496ee1c002c9) (tagged) |
-| Demo plan 0 "0xTu Alpha" — 1 USDT/month | [`0xee394489…a27b`](https://celoscan.io/tx/0xee39448995a127033b0c2171ffe5fa281f0779cdce443bf7c27a046d7d5aa27b) (tagged) |
-| Demo plan 1 "0xTu Alpha Weekly" — 0.25 USDT/week | [`0x494f915b…93c6`](https://celoscan.io/tx/0x494f915b196db7cc2a5bc4d01a219983e4c058fe31fb11a16084953ced5f93c6) (tagged) |
-| RecurraBilling v1 — **superseded**, no subscriptions | [`0xDb3Af71bF8Ab1b3d49B6f30cAEa769653f3C4008`](https://celoscan.io/address/0xDb3Af71bF8Ab1b3d49B6f30cAEa769653f3C4008) (source at commit `ffb36be`, Sourcify match). Replaced after an internal review: v2 adds `startNow` and input hardening, see [docs/CONTRACT.md](docs/CONTRACT.md). |
+| ERC-8004 identity, **agentId 10173** | [`0x450f8927…7fdacf`](https://celoscan.io/tx/0x450f8927e568ec8c3fba194403351e626f465c2b869cf9c6b228841e937fdacf). Owner: agent wallet `0x4De2308D558E01B0Aa1b5371A4d0b26D2e2988d1` |
+| ERC-8004 agent URI → `recurra.pro` | [`0xf8170c27…6d76`](https://celoscan.io/tx/0xf8170c2780cfca93bd9a4e774aa3ead68f564ae5fc3498d6930569fb91b46d76): `setAgentURI(10173, …)` (tagged); `tokenURI(10173)` = [`https://recurra.pro/.well-known/agent-card.json`](https://recurra.pro/.well-known/agent-card.json), read back from chain |
+| **RecurraBilling v2** (live) | [`0xb8F00170432a7C268e9f84AFbaC9c48025327822`](https://celoscan.io/address/0xb8F00170432a7C268e9f84AFbaC9c48025327822), [Sourcify match](https://repo.sourcify.dev/42220/0xb8F00170432a7C268e9f84AFbaC9c48025327822); deploy tx [`0xaa33e58e…c002c9`](https://celoscan.io/tx/0xaa33e58e34bac7886905022e6e2361c4aba567721f458e580e52496ee1c002c9) (tagged) |
+| Demo plan 0 "0xTu Alpha", 1 USDT/month | [`0xee394489…a27b`](https://celoscan.io/tx/0xee39448995a127033b0c2171ffe5fa281f0779cdce443bf7c27a046d7d5aa27b) (tagged) |
+| Demo plan 1 "0xTu Alpha Weekly", 0.25 USDT/week | [`0x494f915b…93c6`](https://celoscan.io/tx/0x494f915b196db7cc2a5bc4d01a219983e4c058fe31fb11a16084953ced5f93c6) (tagged) |
+| RecurraBilling v1 (**superseded**, no subscriptions) | [`0xDb3Af71bF8Ab1b3d49B6f30cAEa769653f3C4008`](https://celoscan.io/address/0xDb3Af71bF8Ab1b3d49B6f30cAEa769653f3C4008) (source at commit `ffb36be`, Sourcify match). Replaced after an internal review: v2 adds `startNow` and input hardening, see [docs/CONTRACT.md](docs/CONTRACT.md). |
 
 ### First subscription on v2 (builder's own end-to-end test, not independent traction)
 
 Wallet [`0x3F8D590356b424a5AA7E12ec8DF7617F394265a5`](https://celoscan.io/address/0x3F8D590356b424a5AA7E12ec8DF7617F394265a5)
-(Altana passkey wallet) subscribed to plan 1 "0xTu Alpha Weekly" with **Start next week** — read
+(Altana passkey wallet) subscribed to plan 1 "0xTu Alpha Weekly" with **Start next week**. Read
 back from chain on 2026-11-29:
 
 | Step | Transaction | What the chain shows |

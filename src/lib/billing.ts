@@ -1,5 +1,5 @@
 // RecurraBilling on Celo: ABI, types and the calendar math mirrored from the contract.
-// Shared by the server (charger, API) and the browser bundle — keep it free of Node imports.
+// Shared by the server (charger, API) and the browser bundle, so keep it free of Node imports.
 import type { Address, Hex } from "viem";
 
 export const BILLING_ABI = [

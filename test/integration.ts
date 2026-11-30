@@ -370,7 +370,7 @@ check("telegram status: other wallets are not affected", (await tgStatus(fresh.w
   };
   check("telegram: /start <code> answers that the wallet is connected", telegramSent.some((m) => String(m.chat_id) === "4242" && m.text.includes("Connected to")), telegramSent);
   const linked = await say(4242, "/status");
-  check("telegram: /status lists the wallet's subscriptions", linked.includes("Alpha: 1 USDT/month — active") && linked.includes("http://app.localhost:8078/#subscriptions"), linked);
+  check("telegram: /status lists the wallet's subscriptions", linked.includes("Alpha: 1 USDT/month, active") && linked.includes("http://app.localhost:8078/#subscriptions"), linked);
   const hello = await say(777, "/start"), unknown = await say(777, "/status"), reused = await say(777, `/start ${code}`);
   check("telegram: /start without a code explains Recurra, and /status asks to connect a wallet", hello.includes("Recurra") && unknown.includes("No wallet connected yet"), [hello, unknown]);
   check("telegram: a used link is refused and links nothing", reused.includes("expired or was already used") && (await store.walletOfChat("777")) === null, reused);
@@ -406,8 +406,20 @@ check("translation: amounts, names, ids, addresses and function names are protec
 check("translation: prose() still escapes HTML, and an apostrophe is not an id",
   prose("<img src=x onerror=alert(1)> it's 1 USDT") === '&lt;img src=x onerror=alert(1)&gt; it&#39;s<span translate="no"> 1 USDT</span>', prose("<img src=x onerror=alert(1)> it's 1 USDT"));
 check("translation: the agent is protected",
-  JSON.stringify(kept("Step 1/2: grant a key to the agent — confirm the passkey…")) === JSON.stringify([" agent ", " passkey…"]), kept("Step 1/2: grant a key to the agent — confirm the passkey…"));
+  JSON.stringify(kept("Step 1/2: grant a key to the agent. Confirm the passkey…")) === JSON.stringify([" agent. ", " passkey…"]), kept("Step 1/2: grant a key to the agent. Confirm the passkey…"));
 const everyPage = [home, await (await app.request("/app")).text(), await (await app.request("/s/1")).text()];
+{
+  // House style: no em or en dashes in anything a visitor reads (pages, browser code, bot messages, docs)
+  const { readFileSync, readdirSync } = await import("node:fs");
+  const DASH = /[\u2013\u2014]|&[mn]dash;/;
+  const root = new URL("../", import.meta.url);
+  const files = [
+    ...["src/web", "src/web/client", "src/web/landing"].flatMap((d) => readdirSync(new URL(d, root)).filter((f) => f.endsWith(".ts")).map((f) => `${d}/${f}`)),
+    "src/routes/telegram.ts", "src/agent/charger.ts", "src/routes/agentCard.ts", "README.md", "docs/CONTRACT.md", "HUONG_DAN_NGUOI_DUNG.md",
+  ];
+  const found = files.filter((f) => DASH.test(readFileSync(new URL(f, root), "utf8")));
+  check("no em or en dashes in pages, bot messages or docs", everyPage.every((h) => !DASH.test(h)) && found.length === 0, found);
+}
 check('every page: lang="en", a protected brand, no language switch, no Vietnamese text',
   everyPage.every((h) => h.includes('<html lang="en">') && /class="brand" translate="no"/.test(h) && !h.includes('id="lang"') && !/[ăđơưạảấầẩẫậắằẳẵặẹẻẽếềểễệịỉọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ]/i.test(h)));
 // the landing page, as served
@@ -417,7 +429,7 @@ check("landing: menu targets exist, and buttons go to the app host",
 check("landing: proof links (agent 10173, contract, Sourcify, agent card)",
   lp.includes("#10173") && ["https://celoscan.io/address/", "https://repo.sourcify.dev/42220/"].every((u) => lp.includes(`href="${u}0xb8F00170432a7C268e9f84AFbaC9c48025327822"`)) && lp.includes('href="http://localhost:8078/.well-known/agent-card.json"'));
 check("landing: text that fills in on scroll stays whole sentences, and totals are never hard-coded",
-  lp.includes('<span class="ink">Crypto still has no real recurring payments.</span>') && [...lp.matchAll(/data-stat="[a-z]+">(.*?)</g)].every((m) => m[1] === "–") && lp.includes('data-stat="collected"'));
+  lp.includes('<span class="ink">Crypto still has no real recurring payments.</span>') && [...lp.matchAll(/data-stat="[a-z]+">(.*?)</g)].every((m) => m[1] === "…") && lp.includes('data-stat="collected"'));
 const unprotected = lp.slice(lp.indexOf("<body")).replace(/<(\w+)[^>]*\stranslate="no"[^>]*>.*?<\/\1>/gs, "").replace(/<[^>]*>/g, "");
 check('landing: every "agent" is protected from translators', /agent/i.test(lp) && !/agent/i.test(unprotected), unprotected.match(/.{0,30}agent.{0,30}/gi));
 // host routing

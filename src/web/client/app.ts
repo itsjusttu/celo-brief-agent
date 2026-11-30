@@ -203,7 +203,7 @@ function bindPlans() {
   });
   $<HTMLInputElement>("#p-payout")?.addEventListener("input", (ev) => {
     const to = (ev.target as HTMLInputElement).value.trim();
-    $("#p-to").innerHTML = isAddress(to) ? addrText(to) : "—";
+    $("#p-to").innerHTML = isAddress(to) ? addrText(to) : "Not a valid address yet";
     $("#p-mine").hidden = to.toLowerCase() !== data?.wallet.toLowerCase();
   });
   $("#p-create")?.addEventListener("click", (ev) =>
@@ -268,8 +268,8 @@ function permissions(s: SubView): string {
     c.to?.toLowerCase() === cfg.billing.toLowerCase() && c.signature?.startsWith("pay(") ? "RecurraBilling.pay" : `${short(c.to ?? "?")} ${c.signature ?? ""}`,
   );
   return `<section class="sect"><h3 translate="no">Agent permissions</h3><div class="chips six">
-    ${chip("Spending cap", cap ? `${keep(`${usdt(cap.limit)} USDT / `)}${esc(cap.period)}` : "—")}
-    ${chip("Allowlist", calls.length ? keep(calls.join(", ")) : "—", ext(scanAddr(cfg.billing), "View contract"))}
+    ${chip("Spending cap", cap ? `${keep(`${usdt(cap.limit)} USDT / `)}${esc(cap.period)}` : "Not set")}
+    ${chip("Allowlist", calls.length ? keep(calls.join(", ")) : "Not set", ext(scanAddr(cfg.billing), "View contract"))}
     ${chip("Key expires", esc(fmtDate(s.sessionExpiry)))}
     ${fees ? chip("Network fee limit", `${keep(`${formatUnits(BigInt(fees.limit), 18)} CELO / `)}${esc(fees.period)}`) : ""}
     ${chip("Session key", keep(short(s.keyHash)), s.grantTx ? ext(scanTx(s.grantTx), "View grant transaction") : "")}
@@ -417,8 +417,8 @@ function bindProfile() {
     const b = await balances(addr).catch(() => null);
     showBalances(b);
     if (!document.querySelector("#pf-usdt")) return; // navigated away
-    $("#pf-usdt").textContent = b ? `${b.usdtText} USDT` : "— USDT";
-    $("#pf-celo").textContent = b ? `${b.celoText} CELO` : "— CELO";
+    $("#pf-usdt").textContent = b ? `${b.usdtText} USDT` : "Unavailable";
+    $("#pf-celo").textContent = b ? `${b.celoText} CELO` : "Unavailable";
     if (b) $("#pf-bal-status").classList.add("hidden");
     else say($("#pf-bal-status"), "We can't read your balances right now. Wait a moment, then refresh.", "err");
   };
