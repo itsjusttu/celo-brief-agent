@@ -13,12 +13,10 @@ export const scanTx = (h: string) => `https://celoscan.io/tx/${h}`;
 export const scanAddr = (a: string) => `https://celoscan.io/address/${a}`;
 /** A link to an address on celoscan. Its leading space is part of the protected text (see text.ts). */
 export const addrLink = (a: string) =>
-  `<span translate="no"> <a class="mono" style="white-space:nowrap" href="${scanAddr(a)}" target="_blank" rel="noopener">${esc(short(a))}</a></span>`;
+  `<span translate="no"> <a class="mono" href="${scanAddr(a)}" target="_blank" rel="noopener">${esc(short(a))}</a></span>`;
 /** A billing date. Periods follow the UTC calendar, so the date must too, wherever the reader is. */
 export const fmtDate = (sec: number) =>
   new Date(sec * 1000).toLocaleDateString("en-GB", { timeZone: "UTC", year: "numeric", month: "short", day: "numeric" });
-export const fmtDateTime = (sec: number) =>
-  new Date(sec * 1000).toLocaleString("en-GB", { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
 export const periodWord = (p: number) => (p === 0 ? "week" : "month");
 
 /** Shows plain text (escaped here), with its amounts, addresses and names kept out of translation. */
@@ -29,17 +27,13 @@ export function status(el: HTMLElement, text: string, kind: "info" | "ok" | "err
 }
 export async function busy(btn: HTMLButtonElement, work: () => Promise<void>) {
   btn.disabled = true;
+  btn.setAttribute("aria-busy", "true");
   try {
     await work();
   } finally {
     btn.disabled = false;
+    btn.removeAttribute("aria-busy");
   }
-}
-/** Copies `text` from a button labelled "Copy". */
-export async function copy(btn: HTMLElement, text: string) {
-  await navigator.clipboard.writeText(text).catch(() => {});
-  btn.textContent = "Copied";
-  setTimeout(() => (btn.textContent = "Copy"), 1200);
 }
 
 // ---------- API ----------

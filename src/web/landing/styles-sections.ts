@@ -6,8 +6,7 @@
 //   --p  how far a sentence has filled in     --i  how far a dark panel has opened (1 = full width)
 // Nothing has a fixed text width or height: translations may be longer.
 
-/** Recurra's panel shape: a rectangle with two opposite corners cut off, like a ticket. */
-const ticket = (k: string) => `polygon(0 0,calc(100% - ${k}) 0,100% ${k},100% 100%,${k} 100%,0 calc(100% - ${k}))`;
+import { ticket } from "../base.js";
 
 export const SECTIONS_CSS = `
 :root{--bar:calc(var(--hdh,var(--hd)) - 16px)} /* the compact header */

@@ -284,10 +284,18 @@ check("link code is one-time", (await store.consumeLinkCode(code)) === null);
 
 // ---------- pages + agent card ----------
 const home = await (await app.request("/")).text();
+const appHtml = await (await app.request("/app")).text();
 check("landing renders", home.includes("Recurra") && home.includes('data-page="landing"') && home.includes("10173"));
+check("app: one menu with every tab, a place for the wallet, and a loading state",
+  ["dashboard", "plans", "subscriptions", "profile", "help"].every((id) => appHtml.includes(`href="#${id}" data-tab="${id}"`)) && (appHtml.match(/<nav/g) ?? []).length === 1 && appHtml.includes('id="me"') && appHtml.includes('class="bone"'));
+{
+  const { readFileSync } = await import("node:fs");
+  const read = (f: string) => readFileSync(new URL(`../src/web/client/${f}`, import.meta.url), "utf8");
+  check("checkout: the network fee limit shown is the one granted (FEE_CAP)",
+    read("wallet.ts").includes('FEE_CAP = parseEther("1")') && read("checkout.ts").includes('chip("Network fee limit", `${keep("1 CELO / ")}day`)'));
+}
 check("app shell renders", (await (await app.request("/app")).text()).includes('data-page="app"'));
 check("canonical: landing on PUBLIC_URL, checkout on APP_URL", home.includes('rel="canonical" href="http://localhost:8078/"') && (await (await app.request("/s/1")).text()).includes('rel="canonical" href="http://app.localhost:8078/s/1"'));
-const appHtml = await (await app.request("/app")).text();
 check("page config carries both origins", appHtml.includes('"publicUrl":"http://localhost:8078"') && appHtml.includes('"appUrl":"http://app.localhost:8078"'));
 check("landing links Launch app + demo plans to the app host", home.includes('href="http://app.localhost:8078/"') && home.includes('href="http://app.localhost:8078/s/1"'));
 // English only, safe for browser translators (src/web/text.ts)

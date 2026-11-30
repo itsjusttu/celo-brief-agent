@@ -4,6 +4,8 @@ import { Hono, type Context } from "hono";
 import { cfg } from "../lib/config.js";
 import { CSS } from "./theme.js";
 import { esc } from "./text.js";
+import { ICON, skeleton } from "./parts.js";
+import { solidSvg } from "./landing/solid.js";
 import { landingPage } from "./landing/page.js";
 
 const ABOUT =
@@ -35,10 +37,11 @@ function shell(page: string, title: string, body: string, canonical: string, ext
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0F1A14">
+<meta name="theme-color" content="#F1F6EC">
 <title>${esc(title)}</title>
 <meta name="description" content="${esc(ABOUT)}">
 <link rel="icon" href="/logo.png">
+<link rel="preload" href="/fonts/bricolage-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="canonical" href="${esc(canonical)}">
 ${extraHead}
 <style>${CSS}</style>
@@ -54,30 +57,31 @@ ${body}
 /** Where "Launch app" and checkout links go: the app host when there is one. */
 const appHref = (path: string) => `${cfg.appUrl()}${path}`;
 
+/** Brand, and the wallet on this device (filled in by the browser: address, balances, copy). */
 const topBar = () => `
-<header class="top"><div class="wrap">
-  <a class="brand" translate="no" href="${esc(cfg.publicUrl())}/"><img src="/logo.png" alt="" width="32" height="32">Recurra</a>
-  <span class="sp"></span>
-</div></header>`;
+<header class="top">
+  <a class="brand" translate="no" href="${esc(cfg.publicUrl())}/"><img src="/logo.png" alt="" width="32" height="32"><span>Recurra</span></a>
+  <div class="me" id="me"></div>
+</header>`;
 
 function appPage(): string {
-  const tab = (id: string, icon: string, label: string) => `<a href="#${id}" data-tab="${id}"><span class="i" translate="no" aria-hidden="true">${icon}</span><span>${label}</span></a>`;
+  const tab = (id: keyof typeof ICON, label: string) => `<a href="#${id}" data-tab="${id}">${ICON[id]}<span>${label}</span></a>`;
+  // One menu: a sidebar on wide screens, a tab bar at the bottom on phones.
   return shell("app", "Recurra — App", `
-<div class="app">
 ${topBar()}
-<div class="wrap">
-  <nav class="tabs" aria-label="App">
-    ${tab("dashboard", "▦", "Dashboard")}${tab("plans", "◧", "Plans")}${tab("subscriptions", "↻", "Subscriptions")}${tab("profile", "◉", "Profile")}${tab("help", "?", "Help")}
+<div class="shell">
+  <nav class="side" aria-label="App">
+    ${tab("dashboard", "Dashboard")}${tab("plans", "Plans")}${tab("subscriptions", "Subscriptions")}${tab("profile", "Profile")}${tab("help", "Help")}
   </nav>
-  <main id="view" aria-live="polite"><p class="muted">Loading…</p></main>
+  <main class="page" id="view">${skeleton("app")}</main>
 </div>
-</div>`, appHref("/"));
+<template id="art">${solidSvg("lock")}</template>`, appHref("/"));
 }
 
 function checkoutPage(planId: number): string {
   return shell("checkout", "Recurra — Subscribe", `
 ${topBar()}
-<main class="co" id="view" data-plan="${planId}"><p class="muted">Loading…</p></main>`, appHref(`/s/${planId}`));
+<main class="co" id="view" data-plan="${planId}">${skeleton("checkout")}</main>`, appHref(`/s/${planId}`));
 }
 
 /**
