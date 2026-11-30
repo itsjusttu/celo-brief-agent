@@ -44,7 +44,8 @@ to the domain they were created on and wallets created there must keep working t
 
 Full security model, assumptions and known limits: [docs/CONTRACT.md](docs/CONTRACT.md).
 
-Three independent layers, each enforced by a contract, not by our server:
+Three independent layers. Contracts enforce the first two, so they hold even if our server fails or
+is compromised. The third runs on our server and only prevents wasted attempts:
 
 | Layer | Guarantee | Where |
 |---|---|---|
