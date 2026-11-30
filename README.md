@@ -91,7 +91,7 @@ back from chain on 2026-11-29:
 |---|---|---|
 | Session grant | [`0xe0ca33fa…e375`](https://celoscan.io/tx/0xe0ca33faa53f611e26061c780104f6a65ceea8c2d8723350903b320f1fb0e375) | key `0xfbdbe889…fb26` (secp256k1, not super-admin, expires 2027-01-26 00:00 UTC); `canExecute(RecurraBilling.pay)` = true, `canExecute(USDT.transfer)` = false; spend caps: **USDT 0.25 / week**, CELO 1 / day (relay fees). No ERC-8021 tag (SDK gap, below). |
 | Subscribe | [`0x35cebaaa…d27c`](https://celoscan.io/tx/0x35cebaaae3128628ea8dfad88628f85b38a5ec52149ff31a8806e18e448ed27c) | passkey `execute`: USDT allowance 2 USDT (= 0.25 × 8) + `subscribe(1, 8, key, false)` → `Subscribed(subId 0, firstPeriod 2970, lastPeriod 2977)`: 8 weekly charges from Mon 2026-11-30 to the week ending 2027-01-24, nothing charged at sign-up. **Tagged** `altana,vn_brief_agent,celo_9eb672380885` (inside the relayed call). |
-| First automatic charge | _pending — Vercel Cron, Mon 2026-11-30 01:00–01:59 UTC_ | |
+| First automatic charge | [`0x8872d045…6942`](https://celoscan.io/tx/0x8872d0456b80b6d8c20439e17a98769f131d9316eeae69890759951713df6942) | sent by the daily Vercel Cron run under the session key, 2026-11-30 01:46:46 UTC, with no action by the subscriber: `Charged(subId 0, planId 1, period 2970)`, **0.25 USDT** from the subscriber's wallet to the plan's payout `0xd1AffC3b…5BFB`. Read back: `lastPaid` = 2970, `isDue(0)` = false, and it is the contract's only `Charged` event so far. **Tagged** `altana,vn_brief_agent,celo_9eb672380885` (inside the relayed call). |
 
 Every transaction Recurra sends or has a wallet send through `execute` carries the ERC-8021 tag
 `vn_brief_agent,celo_9eb672380885` (check any hash with `npm run verify:tx -- 0x…`; for relayed

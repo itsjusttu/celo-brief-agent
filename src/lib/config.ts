@@ -80,6 +80,8 @@ export const cfg = {
   },
   usdt: addr("USDT_ADDRESS", TOKENS.USDT.address),
   billing: addr("BILLING_ADDRESS", BILLING_MAINNET),
+  /** Block RecurraBilling v2 was deployed in: the public totals are counted from here. */
+  billingFromBlock: Number(opt("BILLING_FROM_BLOCK", "84003490")),
   web: { port: Number(opt("WEB_PORT", "3000")), encKey: opt("SESSION_ENC_KEY") },
   /** Days a failed charge keeps being retried (with a Telegram reminder) before the subscription pauses. */
   graceDays: Number(opt("GRACE_DAYS", "3")),

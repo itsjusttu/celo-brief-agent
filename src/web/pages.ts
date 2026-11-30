@@ -1,13 +1,13 @@
-// Server-rendered pages. Text is rendered in English from the shared dictionary and switched to
-// Vietnamese in the browser (data-i18n). The app and checkout bodies are filled by /app.js.
+// Server-rendered pages, in English (see text.ts for how they stay safe to machine-translate).
+// The landing page is in landing/; the app and checkout bodies are filled by /app.js.
 import { Hono, type Context } from "hono";
 import { cfg } from "../lib/config.js";
 import { CSS } from "./theme.js";
-import { t, type Key } from "./i18n.js";
+import { esc } from "./text.js";
+import { landingPage } from "./landing/page.js";
 
-const esc = (s: string) => s.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]!);
-/** An element whose text is the dictionary entry `key` (EN on the server). */
-const T = (tag: string, key: Key, attrs = "") => `<${tag} data-i18n="${key}"${attrs ? " " + attrs : ""}>${esc(t("en", key))}</${tag}>`;
+const ABOUT =
+  "Merchants bill weekly or monthly in USDT on Celo. An agent collects each payment from the subscriber's own wallet — under a cap the chain enforces, cancellable in one transaction.";
 
 export type PageCfg = {
   /** Canonical public origin of the landing page (https://recurra.pro). */
@@ -37,7 +37,7 @@ function shell(page: string, title: string, body: string, canonical: string, ext
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0F1A14">
 <title>${esc(title)}</title>
-<meta name="description" content="${esc(t("en", "hero.sub"))}">
+<meta name="description" content="${esc(ABOUT)}">
 <link rel="icon" href="/logo.png">
 <link rel="canonical" href="${esc(canonical)}">
 ${extraHead}
@@ -54,83 +54,30 @@ ${body}
 /** Where "Launch app" and checkout links go: the app host when there is one. */
 const appHref = (path: string) => `${cfg.appUrl()}${path}`;
 
-const topBar = (cta: boolean) => `
+const topBar = () => `
 <header class="top"><div class="wrap">
-  <a class="brand" href="${esc(cfg.publicUrl())}/"><img src="/logo.png" alt="" width="32" height="32">Recurra</a>
+  <a class="brand" translate="no" href="${esc(cfg.publicUrl())}/"><img src="/logo.png" alt="" width="32" height="32">Recurra</a>
   <span class="sp"></span>
-  <button class="lang" id="lang" type="button" aria-label="Language">VI</button>
-  ${cta ? T("a", "nav.launch", `class="btn sm" href="${esc(appHref("/"))}"`) : ""}
 </div></header>`;
 
-const AGENT_TX = "0x450f8927e568ec8c3fba194403351e626f465c2b869cf9c6b228841e937fdacf";
-
-function landing(): string {
-  const scan = (a: string) => `https://celoscan.io/address/${a}`;
-  return shell("landing", "Recurra — USDT subscriptions on Celo", `
-${topBar(true)}
-<main class="wrap">
-  <section class="hero">
-    <h1 data-i18n="hero.title">${esc(t("en", "hero.title"))}</h1>
-    ${T("p", "hero.sub")}
-    <div class="row">
-      <a class="btn" href="${esc(appHref("/"))}" data-i18n="nav.launch">${esc(t("en", "nav.launch"))}</a>
-      <a class="btn ghost" href="${esc(appHref("/s/1"))}" data-i18n="hero.demo">${esc(t("en", "hero.demo"))}</a>
-    </div>
-  </section>
-
-  <section class="block">
-    ${T("h2", "problem.title")}
-    ${T("p", "problem.body", 'class="muted" style="max-width:720px"')}
-  </section>
-
-  <section class="block">
-    ${T("h2", "how.title")}
-    <div class="grid g3">
-      ${[1, 2, 3].map((n) => `<div class="card"><span class="step-n">${n}</span>${T("h3", `how.${n}.t` as Key)}${T("p", `how.${n}.d` as Key)}</div>`).join("")}
-    </div>
-  </section>
-
-  <section class="block">
-    ${T("h2", "safe.title")}
-    <div class="grid g4">
-      ${(["cap", "merchant", "cancel", "twice"] as const).map((k, i) => `<div class="card"><span class="ico">${["◎", "→", "✕", "1×"][i]}</span>${T("h3", `safe.${k}.t` as Key)}${T("p", `safe.${k}.d` as Key)}</div>`).join("")}
-    </div>
-  </section>
-
-  <section class="block proof">
-    ${T("h2", "proof.title")}
-    <div class="card"><dl>
-      ${T("dt", "proof.agent")}<dd>#${esc(cfg.agentId || "10173")} · <a href="https://celoscan.io/tx/${AGENT_TX}" target="_blank" rel="noopener">registration tx</a> · <a href="${esc(cfg.publicUrl())}/.well-known/agent-card.json">agent card</a></dd>
-      ${T("dt", "proof.contract")}<dd><a class="mono" href="${scan(cfg.billing)}" target="_blank" rel="noopener">${esc(cfg.billing)}</a> · <a href="https://repo.sourcify.dev/42220/${esc(cfg.billing)}" target="_blank" rel="noopener" data-i18n="proof.verified">${esc(t("en", "proof.verified"))}</a></dd>
-      ${T("dt", "proof.tag")}<dd><code>${esc(cfg.appCodes().join(","))}</code></dd>
-      ${T("dt", "proof.plans")}<dd><a href="${esc(appHref("/s/0"))}">0xTu Alpha — 1 USDT / month</a><br><a href="${esc(appHref("/s/1"))}">0xTu Alpha Weekly — 0.25 USDT / week</a></dd>
-    </dl></div>
-  </section>
-</main>
-<footer><div class="wrap row" style="justify-content:space-between">
-  <span>Recurra · Celo · Altana</span>
-  <span><span data-i18n="foot.contact">${esc(t("en", "foot.contact"))}</span>: <a href="https://x.com/itsjusttu_" target="_blank" rel="noopener">X @itsjusttu_</a> · <a href="https://t.me/itsjusttu" target="_blank" rel="noopener">Telegram @itsjusttu</a> · <a href="https://github.com/itsjusttu/celo-brief-agent" target="_blank" rel="noopener" data-i18n="foot.source">${esc(t("en", "foot.source"))}</a></span>
-</div></footer>`, `${cfg.publicUrl()}/`);
-}
-
 function appPage(): string {
-  const tab = (id: string, icon: string, key: Key) => `<a href="#${id}" data-tab="${id}"><span class="i">${icon}</span><span data-i18n="${key}">${esc(t("en", key))}</span></a>`;
+  const tab = (id: string, icon: string, label: string) => `<a href="#${id}" data-tab="${id}"><span class="i" translate="no" aria-hidden="true">${icon}</span><span>${label}</span></a>`;
   return shell("app", "Recurra — App", `
 <div class="app">
-${topBar(false)}
+${topBar()}
 <div class="wrap">
   <nav class="tabs" aria-label="App">
-    ${tab("dashboard", "▦", "tab.dashboard")}${tab("plans", "◧", "tab.plans")}${tab("subscriptions", "↻", "tab.subs")}${tab("profile", "◉", "tab.profile")}${tab("help", "?", "tab.help")}
+    ${tab("dashboard", "▦", "Dashboard")}${tab("plans", "◧", "Plans")}${tab("subscriptions", "↻", "Subscriptions")}${tab("profile", "◉", "Profile")}${tab("help", "?", "Help")}
   </nav>
-  <main id="view" aria-live="polite"><p class="muted" data-i18n="common.loading">${esc(t("en", "common.loading"))}</p></main>
+  <main id="view" aria-live="polite"><p class="muted">Loading…</p></main>
 </div>
 </div>`, appHref("/"));
 }
 
 function checkoutPage(planId: number): string {
   return shell("checkout", "Recurra — Subscribe", `
-${topBar(false)}
-<main class="co" id="view" data-plan="${planId}"><p class="muted" data-i18n="common.loading">${esc(t("en", "common.loading"))}</p></main>`, appHref(`/s/${planId}`));
+${topBar()}
+<main class="co" id="view" data-plan="${planId}"><p class="muted">Loading…</p></main>`, appHref(`/s/${planId}`));
 }
 
 /**
@@ -152,7 +99,7 @@ function site(c: Context): "landing" | "app" | "any" {
 
 export function createPagesApp() {
   const app = new Hono();
-  app.get("/", (c) => c.html(site(c) === "app" ? appPage() : landing()));
+  app.get("/", (c) => c.html(site(c) === "app" ? appPage() : landingPage()));
   app.get("/app", (c) => (site(c) === "landing" ? c.redirect(appHref("/"), 308) : c.html(appPage())));
   app.get("/s/:planId", (c) => {
     const id = Number(c.req.param("planId"));

@@ -12,3 +12,6 @@ data
 .claude/settings.local.json
 contracts/out
 contracts/cache
+
+# reference videos (third-party), kept locally only
+docs/*.mp4

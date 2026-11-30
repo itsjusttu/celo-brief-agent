@@ -8,7 +8,7 @@ import {
 import { createPublicClient, http, encodeFunctionData, zeroAddress, parseEther, formatUnits, type Address, type Hex } from "viem";
 import { generatePrivateKey } from "viem/accounts";
 import { BILLING_ABI, ERC20_ABI, periodIndex, sessionExpiryFor, spendPeriod } from "../../lib/billing.js";
-import { cfg, t, api, type ApiPlan } from "./core.js";
+import { cfg, api, type ApiPlan } from "./core.js";
 
 const client = createClient({ chains: [CELO], appCode: cfg.appCodes, agentIdentity: false });
 const pub = createPublicClient({ transport: http(cfg.rpc) });
@@ -75,9 +75,9 @@ function celoShortfall(text: string) {
 }
 export function explain(e: unknown): string {
   const msg = String((e as Error)?.message ?? e);
-  if (/NotAllowedError|cancel|abort/i.test(msg)) return t("err.cancelled");
+  if (/NotAllowedError|cancel|abort/i.test(msg)) return "Passkey prompt was cancelled.";
   const s = celoShortfall(msg);
-  if (s) return t("err.celo", s);
+  if (s) return `Your wallet balance is too low for the key registration fee. Needed: ~${s.need} CELO. In your wallet: ${s.have} CELO.`;
   const ae = altanaErrorOf(e);
   return ae ? `${ae.code}: ${msg}` : msg;
 }

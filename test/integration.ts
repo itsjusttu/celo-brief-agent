@@ -72,7 +72,12 @@ let payCalls = 0;
 let payError: string | null = null;
 const tx = () => ("0x" + [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("")) as Hex;
 
+const chainLogs: ({ block: number } & import("../src/lib/chain.js").BillingLog)[] = [];
+let headBlock = 0, logCalls = 0, widest = 0;
+
 setChain({
+  async blockNumber() { return headBlock; },
+  async billingLogs(from, to) { logCalls++; widest = Math.max(widest, to - from + 1); return chainLogs.filter((l) => l.block >= from && l.block <= to); },
   async planCount() { return plans.length; },
   async getPlan(id) { return plans[id]; },
   async getSubscription(id) { return { ...subs[id] }; },
@@ -233,6 +238,31 @@ check("wallet view: subscriber sees its subscription", wv.subscriptions.length =
 const mv = (await (await app.request(`/api/wallet/${MERCHANT}`)).json()) as any;
 check("wallet view: merchant sees plans, subscribers, payments", mv.merchant.plans.length === 2 && mv.merchant.activeSubscribers >= 2 && mv.merchant.recent.length > 0, mv.merchant);
 check("plans API lists plans", ((await (await app.request("/api/plans")).json()) as any).plans.length === 2);
+
+// ---------- public totals ----------
+{
+  const { resetStatsCache } = await import("../src/lib/stats.js");
+  const { cfg } = await import("../src/lib/config.js");
+  const start = cfg.billingFromBlock, wallet = (n: number) => ("0x" + String(n).padStart(40, "0")) as Address;
+  const stats = async () => { resetStatsCache(); const r = await app.request("/api/stats"); return { status: r.status, ...((await r.json()) as any) }; };
+  chainLogs.push(
+    { block: start, kind: "subscribed", subscriber: wallet(1) }, { block: start, kind: "charged", amount: 250_000n },
+    { block: start + 4_999, kind: "subscribed", subscriber: wallet(2) }, { block: start + 5_000, kind: "charged", amount: 1_000_000n },
+    { block: start + 12_000, kind: "subscribed", subscriber: wallet(1) },
+  );
+  headBlock = start + 20_000;
+  const s1 = await stats();
+  check("stats: subscribers (unique), subscriptions, charges and USDT counted from events", s1.subscribers === 2 && s1.subscriptions === 3 && s1.charges === 2 && s1.collectedUsdt === "1.25", s1);
+  check("stats: never asks for more than 5,000 blocks of logs", widest <= 5_000, widest);
+  chainLogs.push({ block: headBlock - 100, kind: "charged", amount: 250_000n }); // new, seen before it has settled
+  const s2 = await stats();
+  headBlock += 5_000;
+  const calls = logCalls, s3 = await stats();
+  check("stats: a new charge is counted once, before and after it settles", s2.charges === 3 && s3.charges === 3 && s3.collectedUsdt === "1.5", [s2, s3]);
+  check("stats: settled blocks are not read again", logCalls - calls <= 3, logCalls - calls);
+  headBlock += 5_000 * 61;
+  check("stats: 503 instead of half-counted totals after a long gap, then right", (await stats()).status === 503 && (await stats()).charges === 3);
+}
 check("plan API: unknown -> 404", (await app.request("/api/plans/99")).status === 404);
 
 // ---------- cron + webhook auth ----------
@@ -257,8 +287,32 @@ const home = await (await app.request("/")).text();
 check("landing renders", home.includes("Recurra") && home.includes('data-page="landing"') && home.includes("10173"));
 check("app shell renders", (await (await app.request("/app")).text()).includes('data-page="app"'));
 check("canonical: landing on PUBLIC_URL, checkout on APP_URL", home.includes('rel="canonical" href="http://localhost:8078/"') && (await (await app.request("/s/1")).text()).includes('rel="canonical" href="http://app.localhost:8078/s/1"'));
-check("page config carries both origins", home.includes('"publicUrl":"http://localhost:8078"') && home.includes('"appUrl":"http://app.localhost:8078"'));
+const appHtml = await (await app.request("/app")).text();
+check("page config carries both origins", appHtml.includes('"publicUrl":"http://localhost:8078"') && appHtml.includes('"appUrl":"http://app.localhost:8078"'));
 check("landing links Launch app + demo plans to the app host", home.includes('href="http://app.localhost:8078/"') && home.includes('href="http://app.localhost:8078/s/1"'));
+// English only, safe for browser translators (src/web/text.ts)
+const { prose } = await import("../src/web/text.js");
+const kept = (s: string) => [...prose(s).matchAll(/<span translate="no">(.*?)<\/span>/g)].map((m) => m[1]);
+check("translation: amounts, names, ids, addresses and function names are protected, with their spaces",
+  JSON.stringify(kept("Top up: ~9.53 CELO. Then call RecurraBilling.pay for #0 from 0x3F8D…65a5 with your passkey…")) ===
+    JSON.stringify([" ~9.53 CELO. ", " RecurraBilling.pay ", " #0 ", " 0x3F8D…65a5 ", " passkey…"]), kept("Top up: ~9.53 CELO. Then call RecurraBilling.pay for #0 from 0x3F8D…65a5 with your passkey…"));
+check("translation: prose() still escapes HTML, and an apostrophe is not an id",
+  prose("<img src=x onerror=alert(1)> it's 1 USDT") === '&lt;img src=x onerror=alert(1)&gt; it&#39;s<span translate="no"> 1 USDT</span>', prose("<img src=x onerror=alert(1)> it's 1 USDT"));
+check("translation: the agent is protected",
+  JSON.stringify(kept("Step 1/2: grant a key to the agent — confirm the passkey…")) === JSON.stringify([" agent ", " passkey…"]), kept("Step 1/2: grant a key to the agent — confirm the passkey…"));
+const everyPage = [home, await (await app.request("/app")).text(), await (await app.request("/s/1")).text()];
+check('every page: lang="en", a protected brand, no language switch, no Vietnamese text',
+  everyPage.every((h) => h.includes('<html lang="en">') && /class="brand" translate="no"/.test(h) && !h.includes('id="lang"') && !/[ăđơưạảấầẩẫậắằẳẵặẹẻẽếềểễệịỉọỏốồổỗộớờởỡợụủứừửữựỳỵỷỹ]/i.test(h)));
+// the landing page, as served
+const lp = home;
+check("landing: menu targets exist, and buttons go to the app host",
+  ["how", "safety", "proof"].every((id) => lp.includes(`href="#${id}"`) && lp.includes(`id="${id}"`)) && lp.includes('href="http://app.localhost:8078/"') && lp.includes('href="http://app.localhost:8078/s/1"'));
+check("landing: proof links (agent 10173, contract, Sourcify, agent card)",
+  lp.includes("#10173") && ["https://celoscan.io/address/", "https://repo.sourcify.dev/42220/"].every((u) => lp.includes(`href="${u}0xb8F00170432a7C268e9f84AFbaC9c48025327822"`)) && lp.includes('href="http://localhost:8078/.well-known/agent-card.json"'));
+check("landing: text that fills in on scroll stays whole sentences, and totals are never hard-coded",
+  lp.includes('<span class="ink">Crypto still has no real recurring payments.</span>') && [...lp.matchAll(/data-stat="[a-z]+">(.*?)</g)].every((m) => m[1] === "–") && lp.includes('data-stat="collected"'));
+const unprotected = lp.slice(lp.indexOf("<body")).replace(/<(\w+)[^>]*\stranslate="no"[^>]*>.*?<\/\1>/gs, "").replace(/<[^>]*>/g, "");
+check('landing: every "agent" is protected from translators', /agent/i.test(lp) && !/agent/i.test(unprotected), unprotected.match(/.{0,30}agent.{0,30}/gi));
 // host routing
 const onHost = (path: string, host: string) => app.request(path, { headers: { host } });
 const lHome = await onHost("/", "localhost:8078");
@@ -272,7 +326,7 @@ check("app host: /s/1 is the checkout", (await (await onHost("/s/1", "app.localh
 const legacy = (await (await onHost("/", "celo-brief-agent.vercel.app")).text()).includes('data-page="landing"') && (await onHost("/s/1", "celo-brief-agent.vercel.app")).status === 200 && (await onHost("/app", "celo-brief-agent.vercel.app")).status === 200;
 check("other hosts (old vercel.app): every page served, no redirect", legacy);
 check("API answers on every host", (await onHost("/api/plans", "localhost:8078")).status === 200 && (await onHost("/api/plans", "app.localhost:8078")).status === 200);
-check("passkey rpId: none for localhost (browser default)", home.includes('"passkeyRpId":""'));
+check("passkey rpId: none for localhost (browser default)", appHtml.includes('"passkeyRpId":""'));
 check("checkout renders", (await (await app.request("/s/1")).text()).includes('data-plan="1"'));
 check("checkout bad id -> 404", (await app.request("/s/x")).status === 404);
 const card = (await (await app.request("/.well-known/agent-card.json")).json()) as any;

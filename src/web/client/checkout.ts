@@ -1,6 +1,6 @@
 // /s/:planId — the public checkout for one plan.
 import { periodIndex, periodStart } from "../../lib/billing.js";
-import { $, esc, short, scanTx, scanAddr, fmtDate, periodWord, status, busy, api, t, onLang, type ApiPlan } from "./core.js";
+import { $, esc, keep, prose, short, scanTx, addrLink, fmtDate, periodWord, status, busy, api, type ApiPlan } from "./core.js";
 import { walletAddress, createWallet, recoverWallet, balances, quoteGrant, subscribe, explain, lastPeriodFor } from "./wallet.js";
 
 let plan: ApiPlan | null = null;
@@ -28,13 +28,18 @@ function defaultStartNow(p: ApiPlan) {
   return left > (p.period === 0 ? 2 : 7) * 86400;
 }
 
+/** What the subscriber agrees to, as label and value rows (amounts stay out of translated sentences). */
 function summary(p: ApiPlan, n: number) {
-  const vars = {
-    price: p.priceUsdt, period: periodWord(p.period), n,
-    total: usdt(BigInt(p.price) * BigInt(n)), end: lastDay(periodStart(p.period, lastPeriodFor(p, n, startNow) + 1)),
-    start: fmtDate(currentPeriodEnd(p)),
-  };
-  return t(startNow ? "co.summary" : "co.summary.next", vars);
+  const price = `${p.priceUsdt} USDT`, next = fmtDate(currentPeriodEnd(p));
+  const each = `${keep(`${price} / `)}${periodWord(p.period)}`;
+  const rows = [
+    ["You pay now", startNow ? keep(price) : "nothing"],
+    ...(startNow ? (n > 1 ? [["Then", each], ["Next payment", next]] : []) : [["Each period", each], ["First payment", next]]),
+    ["Number of payments", keep(n)],
+    ["Total, at most", keep(`${usdt(BigInt(p.price) * BigInt(n))} USDT`)],
+    ["Last period ends", lastDay(periodStart(p.period, lastPeriodFor(p, n, startNow) + 1))],
+  ];
+  return rows.map(([label, value]) => `<dt>${label}</dt><dd>${value}</dd>`).join("");
 }
 
 function startChoice(p: ApiPlan) {
@@ -42,10 +47,10 @@ function startChoice(p: ApiPlan) {
   const first = fmtDate(currentPeriodEnd(p));
   const opt = (value: "now" | "next", title: string, desc: string) => `
     <label class="choice"><input type="radio" name="co-start" value="${value}"${(value === "now") === startNow ? " checked" : ""}>
-      <span><b>${esc(title)}</b><br><span class="small muted">${esc(desc)}</span></span></label>`;
-  return `<label>${esc(t("co.start.label"))}</label>
-    ${opt("now", t("co.start.now"), t("co.start.now.d", { price: p.priceUsdt, period: periodWord(p.period), date: end }))}
-    ${opt("next", t("co.start.next", { period: periodWord(p.period) }), t("co.start.next.d", { date: first }))}`;
+      <span><b>${prose(title)}</b><span class="small muted">${prose(desc)}</span></span></label>`;
+  return `<label>When to start</label>
+    ${opt("now", "Start now", `Pay now for the current ${periodWord(p.period)}. This ${periodWord(p.period)} ends on ${end}.`)}
+    ${opt("next", `Start next ${periodWord(p.period)}`, `Pay nothing now. First payment: ${first}.`)}`;
 }
 
 function render() {
@@ -54,42 +59,42 @@ function render() {
   const p = plan;
   const addr = walletAddress();
   if (done) {
-    const head = done.startNow ? t("co.done") : t("co.done.next", { date: fmtDate(done.firstChargeAt) });
-    v.innerHTML = `<div class="card"><h3>${esc(head)}</h3><p><b>${esc(p.name)}</b> · ${esc(p.priceUsdt)} USDT / ${esc(periodWord(p.period))}</p>
-      <p><a href="${scanTx(done.txHash)}" target="_blank" rel="noopener">tx ${esc(short(done.txHash))}</a></p>
-      <div class="row" style="margin-top:14px">${done.telegramLink ? `<a class="btn" href="${esc(done.telegramLink)}" target="_blank" rel="noopener">${esc(t("co.tg"))}</a>` : ""}<a class="btn ghost" href="/app#subscriptions">${esc(t("co.open"))}</a></div></div>`;
+    const head = done.startNow ? "✅ Subscribed. First period paid." : `✅ Subscribed. First payment: ${fmtDate(done.firstChargeAt)}.`;
+    v.innerHTML = `<div class="card"><h3>${esc(head)}</h3><p><b>${keep(p.name)}</b>${keep(` · ${p.priceUsdt} USDT / `)}${periodWord(p.period)}</p>
+      <p><a href="${scanTx(done.txHash)}" target="_blank" rel="noopener" translate="no">tx ${esc(short(done.txHash))}</a></p>
+      <div class="row" style="margin-top:14px">${done.telegramLink ? `<a class="btn" href="${esc(done.telegramLink)}" target="_blank" rel="noopener">${prose("Get notifications on Telegram")}</a>` : ""}<a class="btn ghost" href="/app#subscriptions">Open the app</a></div></div>`;
     return;
   }
   v.innerHTML = `
   <div class="card">
-    <p class="muted small" style="margin:0 0 4px">${esc(t("co.title"))}</p>
-    <h1 style="margin:0 0 6px;font-size:1.5rem">${esc(p.name)}</h1>
-    ${p.description ? `<p>${esc(p.description)}</p>` : ""}
-    <div class="price" style="margin-top:12px">${esc(p.priceUsdt)} <small>USDT ${esc(t("co.per"))} ${esc(periodWord(p.period))}</small></div>
-    <p class="small muted" style="margin-top:8px">${esc(t("co.payout"))}: <a class="mono" href="${scanAddr(p.payout)}" target="_blank" rel="noopener">${esc(short(p.payout))}</a></p>
+    <p class="muted small" style="margin:0 0 4px">Subscribe</p>
+    <h1 style="margin:0 0 6px;font-size:1.5rem">${keep(p.name)}</h1>
+    ${p.description ? `<p>${prose(p.description)}</p>` : ""}
+    <div class="price" style="margin-top:12px"><span translate="no">${esc(p.priceUsdt)} <small>USDT </small></span><small>per ${periodWord(p.period)}</small></div>
+    <p class="small muted" style="margin-top:8px">Recipient:${addrLink(p.payout)}</p>
   </div>
-  ${!p.active ? `<p class="status err">${esc(t("co.inactive"))}</p>` : `
+  ${!p.active ? `<p class="status err">This plan is not taking new subscribers.</p>` : `
   <div class="card" style="margin-top:14px">
-    <label for="co-n">${esc(t("co.periods"))}</label>
+    <label for="co-n">Number of periods</label>
     <input id="co-n" type="number" min="1" max="120" step="1" value="${periods}" inputmode="numeric">
     ${startChoice(p)}
-    <p class="small" id="co-sum" style="margin-top:10px">${esc(summary(p, periods))}</p>
+    <dl class="kv" id="co-sum" style="margin-bottom:0">${summary(p, periods)}</dl>
   </div>
   <div class="card" style="margin-top:14px">
-    <h3>${esc(t("co.step.wallet"))}</h3>
-    ${addr ? `<p class="small"><code>${esc(addr)}</code></p>` : `<div class="row"><button class="btn" id="w-create">${esc(t("wallet.create"))}</button><button class="btn ghost" id="w-recover">${esc(t("wallet.recover"))}</button></div><div id="w-status" class="status hidden"></div>`}
+    <h3>1. Wallet</h3>
+    ${addr ? `<p class="small"><code translate="no">${esc(addr)}</code></p>` : `<div class="row"><button class="btn" id="w-create">Create wallet</button><button class="btn ghost" id="w-recover">I already have a wallet</button></div><div id="w-status" class="status hidden"></div>`}
   </div>
   ${addr ? `
   <div class="card" style="margin-top:14px">
-    <h3>${esc(t("co.step.fund"))}</h3>
-    <p class="small muted">${esc(t("co.fund.d"))}</p>
-    <ul class="list"><li><span>${esc(t("co.fund.usdt"))}</span><span class="r">≥ ${esc(p.priceUsdt)} USDT</span></li><li><span>${esc(t("co.fund.celo"))}</span><span class="r">~20 CELO</span></li></ul>
-    <p class="small" style="margin-top:10px">${esc(t("wallet.balance"))}: <span id="co-bal">…</span> <button class="btn ghost sm" id="co-ref">↻</button></p>
+    <h3>2. Fund your wallet</h3>
+    <p class="small muted">${prose("Send from your own exchange account or wallet. Network: Celo.")}</p>
+    <ul class="list"><li><span>${"Plan price"}</span><span class="r">${keep(`≥ ${p.priceUsdt} USDT`)}</span></li><li><span>${"One-time key registration fee, and relay fees"}</span><span class="r">${keep("~20 CELO")}</span></li></ul>
+    <p class="small" style="margin-top:10px">Wallet balance:<span id="co-bal" translate="no"> …</span> <button class="btn ghost sm" id="co-ref">↻</button></p>
     <div id="co-need" class="status hidden"></div>
   </div>
   <div class="card" style="margin-top:14px">
-    <h3>${esc(t("co.step.sub"))}</h3>
-    <button class="btn" id="co-go" style="width:100%">${esc(t("co.btn"))}</button>
+    <h3>3. Grant &amp; subscribe</h3>
+    <button class="btn" id="co-go" style="width:100%">Grant key &amp; subscribe</button>
     <div id="co-status" class="status hidden"></div>
   </div>` : ""}`}`;
   bind();
@@ -104,23 +109,23 @@ async function refreshFunds() {
   let usdtLine = "";
   try {
     const b = await balances(addr);
-    $("#co-bal").textContent = `${b.usdtText} USDT · ${b.celoText} CELO`;
+    $("#co-bal").textContent = ` ${b.usdtText} USDT · ${b.celoText} CELO`;
     if (b.usdt < BigInt(plan.price))
-      usdtLine = startNow ? t("co.usdt.short", { price: plan.priceUsdt }) : t("co.usdt.later", { price: plan.priceUsdt, date: fmtDate(currentPeriodEnd(plan)) });
+      usdtLine = startNow ? `Your balance is too low. The first period is paid now: ${plan.priceUsdt} USDT.` : `First payment: ${fmtDate(currentPeriodEnd(plan))}. Before then, top up at least ${plan.priceUsdt} USDT.`;
   } catch {
-    $("#co-bal").textContent = "—";
+    $("#co-bal").textContent = " —";
   }
   const usdtIsError = startNow && !!usdtLine;
   const show = (celoLine: string, celoOk: boolean) =>
     status(need, [usdtLine, celoLine].filter(Boolean).join("\n"), usdtIsError || !celoOk ? "err" : "ok");
-  status(need, [usdtLine, t("co.need.pricing")].filter(Boolean).join("\n"), usdtIsError ? "err" : "info");
+  status(need, [usdtLine, "Pricing the key…"].filter(Boolean).join("\n"), usdtIsError ? "err" : "info");
   try {
     const q = await quoteGrant(plan, periods, startNow);
     if (!q) return show("", true);
-    if (q.ok) show(t("co.need.ok"), true);
-    else show(t("co.need.short", { need: q.need, have: q.have }), false);
+    if (q.ok) show("✓ Your wallet balance covers the key registration fee.", true);
+    else show(`Top up before subscribing. Key registration fee: ~${q.need} CELO. In your wallet: ${q.have} CELO.`, false);
   } catch {
-    show(t("co.need.fail"), false);
+    show("Couldn't price the key right now. A new wallet needs ~20 CELO.", false);
   }
 }
 
@@ -130,13 +135,13 @@ function bind() {
     const n = Math.round(Number((ev.target as HTMLInputElement).value));
     if (n >= 1 && n <= 120) {
       periods = n;
-      $("#co-sum").textContent = summary(p, n);
+      $("#co-sum").innerHTML = summary(p, n);
     }
   });
   document.querySelectorAll<HTMLInputElement>('input[name="co-start"]').forEach((r) =>
     r.addEventListener("change", () => {
       startNow = r.value === "now";
-      $("#co-sum").textContent = summary(p, periods);
+      $("#co-sum").innerHTML = summary(p, periods);
       if (walletAddress()) void refreshFunds();
     }),
   );
@@ -150,8 +155,8 @@ function bind() {
         status($("#w-status"), explain(e), "err");
       }
     });
-  $("#w-create")?.addEventListener("click", go(createWallet, t("wallet.creating")));
-  $("#w-recover")?.addEventListener("click", go(recoverWallet, t("wallet.recovering")));
+  $("#w-create")?.addEventListener("click", go(createWallet, "Creating your wallet — confirm the passkey…"));
+  $("#w-recover")?.addEventListener("click", go(recoverWallet, "Pick your wallet's passkey…"));
   $("#co-ref")?.addEventListener("click", () => void refreshFunds());
   $("#co-go")?.addEventListener("click", (ev) =>
     busy(ev.currentTarget as HTMLButtonElement, async () => {
@@ -159,7 +164,13 @@ function bind() {
       const chosen = startNow;
       try {
         const r = await subscribe(p, periods, chosen, (s) =>
-          status(st, t(s === "grant" ? "co.s.grant" : s === "sub" ? (chosen ? "co.s.sub" : "co.s.sub.next") : "co.s.save")),
+          status(
+            st,
+            s === "grant" ? "Step 1/2: grant a key to the agent — confirm the passkey…"
+            : s === "save" ? "Saving…"
+            : chosen ? "Step 2/2: approve and pay the first period — confirm the passkey…"
+            : "Step 2/2: approve and subscribe — confirm the passkey…",
+          ),
         );
         done = { txHash: r.txHash, telegramLink: r.telegramLink, startNow: chosen, firstChargeAt: chosen ? nowSec() : currentPeriodEnd(p) };
         render();
@@ -176,12 +187,12 @@ export async function startCheckout() {
   try {
     plan = (await api<{ plan: ApiPlan }>(`/api/plans/${id}`)).plan;
   } catch {
-    $("#view").innerHTML = `<p class="status err">${esc(t("co.notfound"))}</p>`;
+    $("#view").innerHTML = `<p class="status err">Plan not found.</p>`;
     return;
   }
   periods = plan.period === 0 ? 8 : 12;
   startNow = defaultStartNow(plan);
   document.title = `${plan.name} — Recurra`;
-  onLang(render);
+  document.querySelector("title")!.translate = false; // a plan name, like the one on the page
   render();
 }

@@ -7,6 +7,8 @@ import { BILLING_ABI, ERC20_ABI, type OnchainSub, type Plan } from "./billing.js
 export type ChargedEvent = { subId: number; planId: number; subscriber: Address; period: number; amount: bigint };
 export type SubscribedEvent = { subId: number; planId: number; subscriber: Address; keyHash: Hex; firstPeriod: number; lastPeriod: number };
 
+export type BillingLog = { kind: "subscribed"; subscriber: Address } | { kind: "charged"; amount: bigint };
+
 export class ChainError extends Error {
   constructor(public code: string, message: string) {
     super(message);
@@ -22,6 +24,9 @@ export type ChainPort = {
   hasKey(wallet: Address, keyHash: Hex): Promise<boolean>;
   /** Receipt of a RecurraBilling tx: its Subscribed / Charged events. Throws when not a success. */
   billingEvents(txHash: Hex): Promise<{ subscribed: SubscribedEvent[]; charged: ChargedEvent[] }>;
+  blockNumber(): Promise<number>;
+  /** RecurraBilling's Subscribed and Charged events in a block range (both ends included, at most 5,000 blocks). */
+  billingLogs(from: number, to: number): Promise<BillingLog[]>;
   /** Sends pay(subId) from the subscriber's wallet under the session key, via Altana's relay (tagged). */
   pay(session: Session, subId: number): Promise<Hex>;
 };
@@ -72,6 +77,15 @@ export const realChain: ChainPort = {
         charged.push({ subId: Number(e.args.subId), planId: Number(e.args.planId), subscriber: e.args.subscriber, period: e.args.period, amount: e.args.amount });
     }
     return { subscribed, charged };
+  },
+  async blockNumber() {
+    return Number(await pub.getBlockNumber({ cacheTime: 0 }));
+  },
+  async billingLogs(from, to) {
+    const logs = await pub.getLogs({ address: cfg.billing, fromBlock: BigInt(from), toBlock: BigInt(to) });
+    return parseEventLogs({ abi: BILLING_ABI, logs, eventName: ["Subscribed", "Charged"] }).map((e): BillingLog =>
+      e.eventName === "Charged" ? { kind: "charged", amount: e.args.amount } : { kind: "subscribed", subscriber: e.args.subscriber },
+    );
   },
   async pay(session, subId) {
     try {

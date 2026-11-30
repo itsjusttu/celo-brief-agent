@@ -1,6 +1,7 @@
 // JSON API for the app and checkout pages.
 //   GET  /api/plans                      all plans (from chain, cached briefly)
 //   GET  /api/plans/:id                  one plan
+//   GET  /api/stats                      public totals counted from the contract's events
 //   POST /api/subscriptions              register a subscription the wallet just created on chain
 //   GET  /api/wallet/:addr               subscriber + merchant view of a wallet
 //   POST /api/subscriptions/:id/resume   retry a paused subscription
@@ -19,6 +20,7 @@ import {
   encrypt, createSub, getSub, getSubs, subIdsOfWallet, subIdsOfPlan, chargesOfPlan, chargesOfSub, logCharge,
   createLinkCode, saveSub, type SubRecord,
 } from "../lib/store.js";
+import { billingStats } from "../lib/stats.js";
 import { resume } from "../agent/charger.js";
 
 // ---------- plans (chain), cached per instance ----------
@@ -55,6 +57,19 @@ export function createApiApp() {
     const p = plans[id] ?? (id < (await chain().planCount()) ? await chain().getPlan(id) : null);
     if (!p) return c.json({ error: "no such plan" }, 404);
     return c.json({ plan: planJson(p) });
+  });
+
+  app.get("/api/stats", async (c) => {
+    try {
+      const s = await billingStats();
+      if (!s) return c.json({ error: "still counting, try again" }, 503);
+      // Vercel's CDN answers most visitors, so a busy page does not mean more RPC calls.
+      c.header("cache-control", "public, max-age=0, s-maxage=60, stale-while-revalidate=600");
+      return c.json({ ...s, collectedUsdt: formatUsdt(BigInt(s.collected)), contract: cfg.billing });
+    } catch (e) {
+      console.error("stats", e);
+      return c.json({ error: "could not read Celo, try again" }, 503);
+    }
   });
 
   app.post("/api/subscriptions", async (c) => {
