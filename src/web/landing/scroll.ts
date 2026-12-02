@@ -33,6 +33,9 @@ function onceSeen(els: Iterable<Element>, run: (el: HTMLElement) => void, thresh
 function header(isDark: () => boolean) {
   const hd = one(".hd");
   new ResizeObserver(() => document.documentElement.style.setProperty("--hdh", `${hd.offsetHeight}px`)).observe(hd);
+  // While the hero's own buttons are on screen below the header, phones hide the header's copies (styles.ts).
+  const go = document.querySelector(".hero .go");
+  if (go) new IntersectionObserver(([e]) => hd.classList.toggle("go-seen", e.isIntersecting), { rootMargin: "-64px 0px 0px 0px" }).observe(go);
   const update = () => {
     hd.classList.toggle("mini", scrollY > 24);
     hd.classList.toggle("dark", isDark());

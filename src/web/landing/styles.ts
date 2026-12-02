@@ -116,7 +116,9 @@ ${CHIP_CSS}
 /* Phones: no room beside the coin, so the limits sit above it. */
 @media(max-width:720px){
   :root{--hd:60px}
-  .hd .act{gap:6px}
+  .hd .act{gap:6px;transition:transform .4s var(--out),opacity .25s,visibility .25s}
+  /* the hero shows the same two buttons: the header's come back once those scroll away */
+  .hd.go-seen .act{opacity:0;visibility:hidden}
   .b{min-height:40px;padding:7px 10px;font-size:11px}
   .brand{gap:8px;font-size:17px}
   .split{--drop:24px;--coin:clamp(160px,min((100svh - 554px)*1.01,74cqw),400px);padding-bottom:26px} /* 58px more: the hero's buttons */
