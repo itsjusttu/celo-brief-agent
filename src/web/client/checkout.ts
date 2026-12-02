@@ -1,10 +1,10 @@
 // /s/:planId: the public checkout for one plan.
 import { periodIndex, periodStart, sessionExpiryFor } from "../../lib/billing.js";
 import { ICON } from "../parts.js";
-import { $, esc, keep, prose, fmtDate, periodWord, status, busy, api, cfg, scanAddr, type ApiPlan } from "./core.js";
+import { $, esc, keep, prose, short, fmtDate, periodWord, status, busy, api, cfg, scanAddr, type ApiPlan } from "./core.js";
 import { walletAddress, balances, quoteGrant, subscribe, lastPeriodFor } from "./wallet.js";
 import {
-  usdt, nowSec, friendly, say, problem, ext, txLink, fullAddr, chip, copyIcon, renderMe, showBalances, walletButtons, bindWalletButtons,
+  usdt, nowSec, friendly, say, problem, ext, txLink, fullAddr, addrText, chip, copyIcon, renderMe, showBalances, walletButtons, bindWalletButtons,
 } from "./ui.js";
 
 let plan: ApiPlan | null = null;
@@ -30,17 +30,24 @@ function defaultStartNow(p: ApiPlan) {
 const each = (p: ApiPlan) => `${keep(`${p.priceUsdt} USDT / `)}${periodWord(p.period)}`;
 
 /** What the subscriber agrees to, as label and value rows (amounts stay out of translated sentences). */
-function summary(p: ApiPlan, n: number) {
+function summary(p: ApiPlan, n: number, open: boolean) {
   const price = `${p.priceUsdt} USDT`, next = fmtDate(currentPeriodEnd(p));
-  const rows = [
+  const first = [
     ["You pay now", startNow ? keep(price) : "Nothing"],
     ...(startNow ? (n > 1 ? [["Then", each(p)], ["Next payment", next]] : []) : [["Each period", each(p)], ["First payment", next]]),
+  ];
+  const rest = [
     ["Number of payments", keep(n)],
     ["Total, at most", keep(`${usdt(BigInt(p.price) * BigInt(n))} USDT`)],
     ["Last period ends", lastDay(periodStart(p.period, lastPeriodFor(p, n, startNow) + 1))],
   ];
-  return rows.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join("");
+  const dl = (rows: string[][]) => `<dl class="kv">${rows.map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`).join("")}</dl>`;
+  // On a phone the rest is folded, so the steps start sooner; on wider screens it is always shown.
+  return `${dl(first)}<details class="co-more"${open ? " open" : ""}><summary>Number of payments, total and end date</summary>${dl(rest)}</details>`;
 }
+const wide = () => matchMedia("(min-width:821px)").matches;
+/** Keep the fold as the reader left it when the summary is drawn again. */
+const sumOpen = () => document.querySelector<HTMLDetailsElement>("#co-sum .co-more")?.open ?? wide();
 
 /** The limits of the key about to be granted: permissionsFor(), FEE_CAP and expiryFor() in wallet.ts. */
 function limits(p: ApiPlan, n: number) {
@@ -64,6 +71,10 @@ function startChoice(p: ApiPlan) {
 /** When the first payment is due, for the "You need" table. */
 const usdtWhen = (p: ApiPlan) => (startNow ? "First payment, due now" : `First payment, due on ${fmtDate(currentPeriodEnd(p))}`);
 
+/** The merchant's address: whole on wide screens, 0x1234…abcd on phones (the copy button copies it whole). */
+const payoutLink = (a: string) =>
+  `<a class="mono adr two" translate="no" href="${scanAddr(a)}" target="_blank" rel="noopener" aria-label="Merchant address ${esc(a)} on Celoscan"><span class="long">${addrText(a)}</span><span class="short">${esc(short(a))}</span></a>`;
+
 type StepState = "now" | "done" | "";
 const step = (n: number, id: string, title: string, state: StepState, body: string) =>
   `<li class="step${state ? ` ${state}` : ""}" id="${id}"><span class="n">${ICON.check}<span translate="no">${n}</span></span><div class="in"><h2>${title}</h2>${body}</div></li>`;
@@ -76,8 +87,8 @@ function planCard(p: ApiPlan, chosen: boolean) {
     <h1>${keep(p.name)}</h1>
     ${p.description ? `<p class="soft">${prose(p.description)}</p>` : ""}
     ${price}
-    <div class="field"><span class="lbl">Merchant address</span>${fullAddr(p.payout)}</div>
-    ${chosen ? `<dl class="kv" id="co-sum">${summary(p, periods)}</dl>` : ""}
+    <div class="field"><span class="lbl">Merchant address</span><div class="addr">${payoutLink(p.payout)}${copyIcon(p.payout, "Copy merchant address")}</div></div>
+    ${chosen ? `<div id="co-sum">${summary(p, periods, wide())}</div>` : ""}
   </section>`;
 }
 
@@ -183,7 +194,7 @@ async function refreshFunds() {
 function bind() {
   const p = plan!;
   const redraw = () => {
-    $("#co-sum").innerHTML = summary(p, periods);
+    $("#co-sum").innerHTML = summary(p, periods, sumOpen());
     $("#co-limits").innerHTML = limits(p, periods);
   };
   $<HTMLInputElement>("#co-n")?.addEventListener("input", (ev) => {

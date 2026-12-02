@@ -40,6 +40,9 @@ ${BASE_CSS}
 .copy{display:grid;gap:clamp(18px,3.2svh,28px);padding-bottom:calc(var(--drop) + 50px)} /* the charge's share of the rig */
 h1{margin:0;max-width:9.2em;font-weight:700;font-size:var(--h1);line-height:1;letter-spacing:-.04em;text-wrap:balance;overflow-wrap:break-word;font-variation-settings:"opsz" 96;animation:rise .9s var(--out) backwards}
 .copy p{margin:0;max-width:20em;font-size:clamp(17px,1.5cqw,22px);line-height:1.35;letter-spacing:-.01em;color:var(--soft);animation:fade .6s .35s backwards}
+/* The page's two actions, in the first screen and not only in the header. */
+.go{display:flex;flex-wrap:wrap;gap:10px;animation:fade .6s .5s backwards}
+.go .b{min-height:48px;padding:10px 20px;font-size:14px}
 
 /* the rig: limits beside the coin, the charge below it */
 .rig{display:grid;grid-template-columns:min-content auto}
@@ -98,7 +101,7 @@ ${CHIP_CSS}
 @media(max-width:960px){
   .split{
     --h1:min(10cqw,72px);
-    --coin:clamp(160px,min((100svh - 566px)*1.01,100cqw - 2*var(--gutter) - 356px),400px);
+    --coin:clamp(160px,min((100svh - 624px)*1.01,100cqw - 2*var(--gutter) - 356px),400px); /* 58px more: the hero's buttons */
     grid-template-columns:minmax(0,1fr);align-content:space-evenly;row-gap:24px;padding-top:16px
   }
   .copy{gap:16px;padding:0}
@@ -116,7 +119,8 @@ ${CHIP_CSS}
   .hd .act{gap:6px}
   .b{min-height:40px;padding:7px 10px;font-size:11px}
   .brand{gap:8px;font-size:17px}
-  .split{--drop:24px;--coin:clamp(160px,min((100svh - 496px)*1.01,74cqw),400px);padding-bottom:26px}
+  .split{--drop:24px;--coin:clamp(160px,min((100svh - 554px)*1.01,74cqw),400px);padding-bottom:26px} /* 58px more: the hero's buttons */
+  .go .b{min-height:44px;padding:8px 14px;font-size:12px}
   .copy{gap:14px}
   .rig{grid-template-columns:minmax(0,1fr);justify-items:center;padding:0}
   .limits{justify-self:stretch;width:auto;flex-direction:row;gap:24px;margin:0 0 10px;padding:0}

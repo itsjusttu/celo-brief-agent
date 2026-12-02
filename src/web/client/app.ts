@@ -89,7 +89,7 @@ function subscriberBlock(subs: SubView[]): string {
   const live = subs.filter((s) => s.status !== "cancelled" && s.status !== "ended");
   const cards = live.map(
     (s) => `<article class="box" data-sub="${s.id}"><div class="head"><div><h3>${keep(s.plan.name)}</h3><p class="soft">${planPrice(s.plan)}</p></div>${badge(s.status)}</div>
-      <div class="chips">
+      <div class="chips trio">
         ${chip("Spending cap", capText(s))}
         ${chip("Next payment", s.nextChargeAt ? esc(fmtDate(s.nextChargeAt)) : "No payment scheduled")}
         ${chip("Key expires", esc(fmtDate(s.sessionExpiry)))}

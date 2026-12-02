@@ -285,6 +285,29 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--moss);outline-of
   .kv>div{gap:4px 12px}
   .ticket{--k:22px}
 }
+/* Checkout: the plan card's details fold on phones; the summary line is only needed there. */
+.co-more>summary{display:flex;align-items:center;min-height:44px;padding:4px 0;border-bottom:1px solid rgba(241,246,236,.2);color:#C4D3B8;font:500 13px/1.3 var(--mono);cursor:pointer;list-style:none}
+.co-more>summary::-webkit-details-marker{display:none}
+.co-more>summary::after{content:"+";margin-left:auto;padding-left:12px;font-size:18px}
+.co-more[open]>summary::after{content:"−"}
+.co-more>.kv{border-top:0}
+@media(min-width:821px){.co-more>summary{display:none}}
+.adr.two .short{display:none}
+.mossy .icb{color:#F1F6EC;border-color:rgba(241,246,236,.35)}
+.mossy .icb:hover{background:rgba(241,246,236,.12)}
+/* Touch screens: every link and control outside running text is at least 44px tall. */
+@media(max-width:720px),(pointer:coarse){
+  .ext,.chip .ext,a.text{min-height:44px}
+  .addr>.adr{display:inline-flex;align-items:center;min-height:44px}
+}
+@media(max-width:560px){
+  .adr.two .long{display:none}
+  .adr.two .short{display:inline}
+  .chips.trio{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+  .chips.trio .chip{min-height:0;padding:8px 9px;gap:3px}
+  .chips.trio .chip b{font-size:12px;line-height:1.3}
+  .chips.trio .chip .lbl{font-size:9.5px}
+}
 @media(max-width:385px){.brand span{display:none}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 `;

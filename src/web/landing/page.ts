@@ -41,6 +41,7 @@ function hero(): string {
     <div class="copy">
       <h1>Subscriptions, collected by an${keep(" agent.")}</h1>
       <p>${SUMMARY.map(prose).join("<br>")}</p>
+      <div class="go"><a class="b solid" href="${esc(cfg.appUrl())}/">Launch app</a><a class="b line" href="${esc(cfg.appUrl())}/s/1">Try the demo plan</a></div>
     </div>
     <div class="rig">
       <div class="limits">
