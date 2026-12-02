@@ -387,6 +387,8 @@ check("telegram status: other wallets are not affected", (await tgStatus(fresh.w
   const hello = await say(777, "/start"), unknown = await say(777, "/status"), reused = await say(777, `/start ${code}`);
   check("telegram: /start without a code explains Recurra, and /status asks to connect a wallet", hello.includes("Recurra") && unknown.includes("No wallet connected yet"), [hello, unknown]);
   check("telegram: a used link is refused and links nothing", reused.includes("expired or was already used") && (await store.walletOfChat("777")) === null, reused);
+  const again = await say(4242, "/start"), againCode = await say(4242, `/start ${code}`), want = `You're already connected to ${c.wallet.toLowerCase().slice(0, 6)}…. Send /status to see your subscriptions.`;
+  check("telegram: /start when already connected says so, with or without a used code", again === want && againCode === want && !againCode.includes("expired"), [again, againCode]);
   const groups = telegramSent.length;
   await tg({ message: { chat: { id: -5, type: "group" }, text: "/status" } });
   await settle();

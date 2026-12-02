@@ -88,9 +88,15 @@ function merchantBlock(m: WalletView["merchant"]): string {
 function subscriberBlock(subs: SubView[]): string {
   const live = subs.filter((s) => s.status !== "cancelled" && s.status !== "ended");
   const cards = live.map(
-    (s) => `<article class="box"><div class="head"><div><h3>${keep(s.plan.name)}</h3><p class="soft">${planPrice(s.plan)}</p></div>${badge(s.status)}</div>
-      <dl class="kv"><div><dt>Next payment</dt><dd>${s.nextChargeAt ? esc(fmtDate(s.nextChargeAt)) : "No payment scheduled"}</dd></div></dl>
-      ${rail(s)}<a class="text" href="#subscriptions">Show permissions or cancel</a></article>`,
+    (s) => `<article class="box" data-sub="${s.id}"><div class="head"><div><h3>${keep(s.plan.name)}</h3><p class="soft">${planPrice(s.plan)}</p></div>${badge(s.status)}</div>
+      <div class="chips">
+        ${chip("Spending cap", capText(s))}
+        ${chip("Next payment", s.nextChargeAt ? esc(fmtDate(s.nextChargeAt)) : "No payment scheduled")}
+        ${chip("Key expires", esc(fmtDate(s.sessionExpiry)))}
+      </div>
+      ${rail(s)}
+      ${cancelUi(s)}
+      <a class="text" href="#subscriptions">Show all permissions and history</a></article>`,
   );
   const history = subs.flatMap((s) => s.charges.map((c) => ({ ...c, planName: s.plan.name }))).sort((a, b) => b.at - a.at);
   return `${cards.length ? `<div class="stack">${cards.join("")}</div>` : `<div class="box empty"><p>You have no subscriptions right now.</p><a class="b solid" href="/s/1">Try the demo plan</a></div>`}
@@ -117,6 +123,7 @@ async function renderDashboard(): Promise<string> {
 }
 function bindDashboard() {
   bindWalletPrompt();
+  bindSubs();
   $("#lk-go")?.addEventListener("click", (ev) =>
     busy(ev.currentTarget as HTMLButtonElement, async () => {
       const a = $<HTMLInputElement>("#lk").value.trim();
@@ -235,6 +242,22 @@ function bindPlans() {
 }
 
 // ---------- subscriptions ----------
+/** The per-period USDT cap the session key was granted with. */
+function capText(s: SubView): string {
+  const cap = (s.permissions.spend ?? []).find((x) => x.token?.toLowerCase() === cfg.usdt.toLowerCase());
+  return cap ? `${keep(`${usdt(cap.limit)} USDT / `)}${esc(cap.period)}` : "Not set";
+}
+
+/** Cancel (and, when payments stopped, resume) with the question asked in the page. Used on the dashboard and on Subscriptions. */
+function cancelUi(s: SubView, withResume = false): string {
+  if (!isLive(s)) return "";
+  return `<div class="row s-actions">${withResume && s.status !== "active" ? `<button class="b solid s-resume">Resume payments</button>` : ""}<button class="b danger s-cancel">Cancel subscription</button></div>
+        <div class="s-confirm ticket alert hidden"><div class="ask"><h3>Cancel this subscription?</h3>
+          <p>One transaction revokes the key granted to the${keep(" agent.")}</p><p>This can't be undone. To come back, you would subscribe again and pay a new key registration fee.</p>
+          <div class="row"><button class="b danger s-yes">Yes, revoke the key</button><button class="b line s-no">Keep the subscription</button></div></div></div>
+        <div class="status hidden s-status" role="status"></div>`;
+}
+
 /** Revoked, and the agent's attempt with the key was refused: the proof it is blocked. */
 const blocked = (s: SubView) => s.status === "cancelled" && !!s.refusals?.length;
 const statusBadge = (s: SubView) => (blocked(s) ? `<span class="badge stop" translate="no">${ICON.cross}Agent blocked</span>` : badge(s.status));
@@ -284,13 +307,12 @@ function explainStatus(s: SubView): string {
 /** What the session key may do, read from the permissions it was granted with. */
 function permissions(s: SubView): string {
   const spend = s.permissions.spend ?? [];
-  const cap = spend.find((x) => x.token?.toLowerCase() === cfg.usdt.toLowerCase());
   const fees = spend.find((x) => !x.token || /^0x0+$/.test(x.token));
   const calls = (s.permissions.calls ?? []).map((c) =>
     c.to?.toLowerCase() === cfg.billing.toLowerCase() && c.signature?.startsWith("pay(") ? "RecurraBilling.pay" : `${short(c.to ?? "?")} ${c.signature ?? ""}`,
   );
   return `<section class="sect"><h3 translate="no">Agent permissions</h3><div class="chips six">
-    ${chip("Spending cap", cap ? `${keep(`${usdt(cap.limit)} USDT / `)}${esc(cap.period)}` : "Not set")}
+    ${chip("Spending cap", capText(s))}
     ${chip("Allowlist", calls.length ? keep(calls.join(", ")) : "Not set", ext(scanAddr(cfg.billing), "View contract"))}
     ${chip("Key expires", esc(fmtDate(s.sessionExpiry)))}
     ${fees ? chip("Network fee limit", `${keep(`${formatUnits(BigInt(fees.limit), 18)} CELO / `)}${esc(fees.period)}`) : ""}
@@ -319,11 +341,7 @@ async function renderSubs(): Promise<string> {
         </dl>
         ${permissions(s)}
         <details class="fold"><summary><span>Payment history${keep(` (${s.charges.length})`)}</span></summary><div class="in">${history.length ? rows(history) : `<p class="none">No payments yet.</p>`}</div></details>
-        ${isLive(s) ? `<div class="row s-actions">${s.status !== "active" ? `<button class="b solid s-resume">Resume payments</button>` : ""}<button class="b danger s-cancel">Cancel subscription</button></div>
-        <div class="s-confirm ticket alert hidden"><div class="ask"><h3>Cancel this subscription?</h3>
-          <p>One transaction revokes the key granted to the${keep(" agent.")}</p><p>This can't be undone. To come back, you would subscribe again and pay a new key registration fee.</p>
-          <div class="row"><button class="b danger s-yes">Yes, revoke the key</button><button class="b line s-no">Keep the subscription</button></div></div></div>` : ""}
-        <div class="status hidden s-status" role="status"></div>
+        ${cancelUi(s, true)}
       </article>`;
     });
   return `${title("subscriptions")}<div class="stack">${cards.join("")}</div>`;

@@ -36,13 +36,20 @@ export function createTelegramApp() {
 
     background(`telegram ${cmd}`, async () => {
       if (cmd === "/start") {
+        // Already connected: a bare /start, or a code that was used already, is not an error.
+        const alreadyConnected = async (): Promise<boolean> => {
+          const w = await walletOfChat(chatId);
+          if (!w) return false;
+          await sendTelegram(chatId, `You're already connected to ${w.slice(0, 6)}…. Send /status to see your subscriptions.`);
+          return true;
+        };
         if (arg && /^[A-Za-z0-9_-]{8,64}$/.test(arg)) {
           const wallet = await consumeLinkCode(arg);
-          if (!wallet) return sendTelegram(chatId, `This link expired or was already used. Open the app again: ${appUrl}`);
+          if (!wallet) return (await alreadyConnected()) || sendTelegram(chatId, `This link expired or was already used. Open the app again: ${appUrl}`);
           await bindChat(wallet, chatId);
           return sendTelegram(chatId, `✅ Connected to ${wallet.slice(0, 8)}…\nYou'll get a message for every charge, failed payment and new subscriber. Send /status any time.`);
         }
-        return sendTelegram(chatId, `👋 Recurra: USDT subscriptions on Celo, collected by an agent under a cap you set.\nOpen the app and connect Telegram from Profile: ${appUrl}`);
+        return (await alreadyConnected()) || sendTelegram(chatId, `👋 Recurra: USDT subscriptions on Celo, collected by an agent under a cap you set.\nOpen the app and connect Telegram from Profile: ${appUrl}`);
       }
       if (cmd === "/status") {
         const wallet = await walletOfChat(chatId);
