@@ -169,6 +169,32 @@ calls the tag sits inside the inner call). Known gap: `@altananetwork/sdk` 1.2.0
 Demo plans are owned by the agent wallet and pay out to the builder's wallet
 `0xd1AffC3b88E23bCBfF209b36267744f8e2035BFB`.
 
+### First named user: X [@nguynnghz](https://x.com/nguynnghz)
+
+She is outside the team and funded her own wallet [`0x81B6Cfb7f17528E0FfD30A59c5e1d9e782882860`](https://celoscan.io/address/0x81B6Cfb7f17528E0FfD30A59c5e1d9e782882860)
+(Altana passkey wallet). The builder invited her to try Recurra. On 2026-12-02 she subscribed to
+plan 1 "0xTu Alpha Weekly" with **Start now** and connected Telegram. The job: pay a weekly USDT
+subscription automatically, without remembering to send each week, under a capped key she can
+revoke in one transaction.
+
+| Step | Transaction | What the chain shows |
+|---|---|---|
+| Session grant | [`0x25b966c7…e9`](https://celoscan.io/tx/0x25b966c710659fddc1de0d0e4d078a80fdd06ccc06da6ae390d62946e52fe9dd) | 2026-12-02 03:01 UTC: key `0x2bd936cf…9a3e`, same limits as the other subscriptions (`RecurraBilling.pay` only, USDT 0.25/week, CELO 1/day). No ERC-8021 tag (SDK gap, above). |
+| Subscribe, start now | [`0x73276448…7f78`](https://celoscan.io/tx/0x73276448835b9930d3f9d95983df10a82ead8dc4beb1313df9cc3f03ac447f78) | 03:02 UTC: `Subscribed(subId 3, periods 2970 to 2977)` and `Charged(subId 3, period 2970)`: **0.25 USDT** paid at sign-up. Tagged `celo_9eb672380885`. |
+
+The next charge is due on 2026-12-07, collected by the daily cron run.
+
+Her feedback, translated from Vietnamese:
+
+1. "I think Recurra suits recurring fees for paid alpha groups or channels, monthly plans for API or AI tools, and membership fees for Web3 communities, instead of having to remind people to transfer money by hand every period."
+2. "The most convenient part is creating a quick payment link: the payer only needs to approve once and that is it. What needs improving is to show more clearly the granted limit, the next collection date and the button to revoke the permission, right on the main screen."
+3. "I feel fairly reassured if the permission is clearly limited (maximum amount per period, time limit, can be cancelled at any time) and there is a transparent on-chain transaction history. Without those limits, I would not grant an agent unlimited permission to collect."
+
+What changed because of it: after point 2, each subscription on the dashboard shows the spending
+cap, the next payment, the key expiry and a Cancel button without opening the details (commit
+`2d2a5ff`). Points 1 and 3 match the limits the agent already works under: a cap per period, an
+expiry, and revoking in one transaction.
+
 ## Costs for a subscriber
 
 - Altana KeyStore fee when a key is first granted: $0.50 per key, paid in CELO. A new wallet
