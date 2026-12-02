@@ -152,10 +152,9 @@ export async function chargesOfSub(subId: number, n = 50): Promise<ChargeLog[]> 
 // ---------- anti double-charge ----------
 //
 // One claim per subscription per billing period, taken with SET NX BEFORE sending:
-//   pending -> a charge is (or was) being sent. If the function died mid-send we cannot know
-//              whether it landed, so a stale "pending" is NEVER retried automatically; it shows up
-//              in /api/cron/status. (The contract refuses a second charge for the same period
-//              anyway. This guard keeps us from even asking.)
+//   pending -> a charge is (or was) being sent, with its txHash once known. A run that finds the
+//              period paid on chain settles it from that hash; one that finds it unpaid and the
+//              claim older than 15 min sends again. (The contract refuses a second charge anyway.)
 //   ok      -> charged this period.
 //   failed  -> failed this period for a reason a retry today won't fix; the next run may retry
 //              (released at the start of each run while the subscription is in grace).

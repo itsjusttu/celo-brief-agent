@@ -118,6 +118,41 @@ period starts.
 - **Permissionless plans.** Anyone can create plans cheaply; off-chain readers should index the
   `PlanCreated` / `PlanUpdated` events instead of reading every plan.
 
+Found in an AI review on 2026-12-02 (Pashov solidity-auditor, Trail of Bits token checklist). None
+of them lets anyone take a subscriber's funds, so v2 stays deployed:
+
+- **Missed periods are lost.** Only the subscription's session key can pay a renewal. If the
+  agent is down, the relay fails or the wallet has no CELO for the fee for a whole period, that
+  period is never charged. This is the "never back-charged" rule, seen from the merchant's side.
+- **The schedule is fixed when `subscribe` is mined.** `first` and `last` come from
+  `block.timestamp`, while the checkout sets the key's expiry earlier, from the browser clock, with
+  one day of slack. A `subscribe` mined in a later period (for example a retry that reuses a saved
+  key) leaves its last periods with no key that can pay them. Planned app fix: grant a new key when
+  the period has changed since the grant.
+- **`subscribe` does not check `keyHash`.** Any non-zero value is accepted. The app makes a new key
+  for every subscription; another client could bind two subscriptions to one key (its cap then lets
+  only one of them be charged per period) or to a key the wallet does not hold (never renews).
+- **The account check is minimal.** `_requireAccount` accepts any contract that returns 32 bytes
+  from `getContextKeyHash()`. A wallet that is not an Altana account can subscribe and pay the
+  first period, and then is never charged again. Only that subscriber is affected.
+- **Free subscription records.** With "start next period" nothing is charged at sign-up, so any
+  account contract can create `Subscribed` events for an open plan for the cost of gas. Subscriber
+  counts built from events (such as the totals on recurra.pro) can go up; charges and amounts
+  cannot.
+- **`lastPaid` at sign-up.** With "start next period", `lastPaid` is the current period although
+  nothing was charged. Read `Charged` events, or `Subscribed.firstPeriod`, for what was paid.
+- **`periodStart` range.** It is correct from January 1970 on. Month indexes below 23640 revert and
+  week 0 returns 0 instead of 1969-12-29. Only views use it; `pay` and `subscribe` use
+  `periodIndex`.
+- **Fee cap (app side).** The app grants each session a relay fee cap of 1 CELO per day for the
+  key's whole life, more than one charge per period needs. Whoever holds the key (Recurra's server)
+  could make the wallet spend more CELO on relay fees than its charges need. Planned app fix: a
+  smaller fee cap, per billing period, for new subscriptions.
+- **Two checkouts at the same time.** The app sets the allowance to what it reads plus
+  price × periods. Two sign-ups from one wallet that both read before either lands leave less
+  allowance than both need; the later charges then fail with "the approved amount is used up",
+  which the app shows.
+
 ## 7. Events (enough to rebuild history)
 
 | Event | Fields |

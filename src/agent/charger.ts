@@ -11,7 +11,7 @@
 import { deserializeSession, signerFromPrivateKey } from "@altananetwork/sdk";
 import type { Hex } from "viem";
 import { cfg } from "../lib/config.js";
-import { chain, ChainError } from "../lib/chain.js";
+import { chain, ChainError, type ChargedEvent } from "../lib/chain.js";
 import { periodIndex, formatUsdt, periodName, type Plan } from "../lib/billing.js";
 import {
   listSubIds, getSub, saveSub, decrypt, claimPeriod, settleClaim, releaseClaim, getClaim, logCharge, chatOfWallet,
@@ -23,6 +23,8 @@ const STALE_MS = 15 * 60_000;
 const DAY_MS = 86_400_000;
 /** Contract answers that mean "nothing to do for this period" rather than a failure. */
 const SETTLED = new Set(["AlreadyPaid"]);
+/** Errors that say nothing about whether the charge landed: the chain decides before we call it a failure. */
+const AMBIGUOUS = new Set(["network", "relay_failed", "unknown"]);
 
 export type SubOutcome =
   | { kind: "charged"; txHash: Hex }
@@ -97,6 +99,12 @@ export async function chargeOne(rec: SubRecord, nowMs = Date.now()): Promise<Sub
       return { kind: "skipped", why: "ended" };
     }
     if (on.lastPaid >= current) {
+      // A run sent this charge but could not confirm it: the chain now says it landed.
+      const cl = await getClaim(rec.id, current);
+      if (cl?.state === "pending" && cl.txHash) {
+        await recordPaid(rec, plan, current, cl.txHash as Hex, null, nowMs);
+        return { kind: "skipped", why: "paid this period (confirmed late)" };
+      }
       if (rec.status === "grace") await saveSub({ ...rec, status: "active", failingSince: undefined, failingPeriod: undefined, lastError: undefined });
       return { kind: "skipped", why: "paid this period" };
     }
@@ -135,26 +143,74 @@ export async function chargeOne(rec: SubRecord, nowMs = Date.now()): Promise<Sub
         await settleClaim(rec.id, current, { state: "ok", at: nowMs, code });
         return { kind: "skipped", why: code };
       }
+      // The relay may have sent it before its answer was lost: ask the chain before reporting a failure.
+      if (AMBIGUOUS.has(code) && (await paidOnChain(rec.id, current))) {
+        await settleClaim(rec.id, current, { state: "ok", at: nowMs, code });
+        await saveSub({ ...rec, status: "active", failingSince: undefined, failingPeriod: undefined, lastError: undefined });
+        console.log(`[charge] sub ${rec.id} period ${current} paid on chain despite ${code}`);
+        return { kind: "skipped", why: `paid on chain despite ${code}` };
+      }
       return await onFailure(rec, plan, current, code, note, nowMs);
     }
 
     // Read the outcome back from the chain before calling it paid.
-    const evs = await c.billingEvents(txHash).catch(() => null);
-    const ev = evs?.charged.find((x) => x.subId === rec.id);
-    await settleClaim(rec.id, current, { state: "ok", at: nowMs, txHash });
-    if (ev) await logCharge({ at: nowMs, subId: rec.id, planId: plan.id, wallet: rec.wallet, period: ev.period, amount: ev.amount.toString(), txHash });
-    await saveSub({ ...rec, status: "active", failingSince: undefined, failingPeriod: undefined, lastError: undefined });
-    const link = `https://celoscan.io/tx/${txHash}`;
-    await notify(rec.wallet, `💳 Paid ${formatUsdt(plan.price)} USDT for ${plan.name} from your Altana wallet.\n${link}`);
-    if (plan.payout.toLowerCase() !== rec.wallet.toLowerCase())
-      await notify(plan.payout, `💰 ${plan.name}: received ${formatUsdt(plan.price)} USDT from ${rec.wallet.slice(0, 8)}…\n${link}`);
-    console.log(`[charge] sub ${rec.id} period ${current} ok ${txHash}`);
+    const out = await confirmCharge(rec.id, current, txHash);
+    if (out.kind === "not_charged") return await onFailure(rec, plan, current, "tx_failed", `tx ${txHash} charged nothing`, nowMs);
+    if (out.kind === "unconfirmed") {
+      // Keep the period claimed, with the hash: a later run reads the chain and settles it either way.
+      await settleClaim(rec.id, current, { state: "pending", at: Date.now(), txHash });
+      console.log(`[charge] sub ${rec.id} period ${current} sent ${txHash}, not confirmed yet`);
+      return { kind: "failed", code: "unconfirmed", note: `tx ${txHash} not confirmed yet` };
+    }
+    await recordPaid(rec, plan, current, txHash, out.ev, nowMs);
     return { kind: "charged", txHash };
   } catch (e) {
     // A chain/Redis read failed. If it happened after the claim, the claim stays "pending" and a
     // later run retries it once stale. That is safe, because that run re-reads lastPaid from the chain first.
     return { kind: "failed", code: "read_failed", note: String((e as Error)?.message ?? e).slice(0, 300) };
   }
+}
+
+/** The chain's own answer: has this period been charged? null when it can't be read. */
+async function paidOnChain(subId: number, period: number): Promise<boolean | null> {
+  const on = await chain().getSubscription(subId).catch(() => null);
+  return on ? on.lastPaid >= period : null;
+}
+
+/**
+ * What a sent charge did. "charged": its Charged event, or the chain shows the period paid.
+ * "not_charged": the transaction was mined and charged nothing (reverted, or no Charged event),
+ * and the period is still unpaid. "unconfirmed": nothing could be read yet.
+ */
+async function confirmCharge(
+  subId: number,
+  period: number,
+  txHash: Hex,
+): Promise<{ kind: "charged"; ev: ChargedEvent | null } | { kind: "not_charged" } | { kind: "unconfirmed" }> {
+  let mined = false;
+  try {
+    const evs = await chain().billingEvents(txHash);
+    const ev = evs.charged.find((x) => x.subId === subId);
+    if (ev) return { kind: "charged", ev };
+    mined = true;
+  } catch (e) {
+    mined = e instanceof ChainError && e.code === "tx_failed";
+  }
+  const paid = await paidOnChain(subId, period);
+  if (paid) return { kind: "charged", ev: null };
+  return mined && paid === false ? { kind: "not_charged" } : { kind: "unconfirmed" };
+}
+
+/** A confirmed charge: settle the claim, log it for the dashboards, tell both sides. */
+async function recordPaid(rec: SubRecord, plan: Plan, period: number, txHash: Hex, ev: ChargedEvent | null, nowMs: number) {
+  await settleClaim(rec.id, period, { state: "ok", at: nowMs, txHash });
+  await logCharge({ at: nowMs, subId: rec.id, planId: plan.id, wallet: rec.wallet, period: ev?.period ?? period, amount: (ev?.amount ?? plan.price).toString(), txHash });
+  await saveSub({ ...rec, status: "active", failingSince: undefined, failingPeriod: undefined, lastError: undefined });
+  const link = `https://celoscan.io/tx/${txHash}`;
+  await notify(rec.wallet, `💳 Paid ${formatUsdt(plan.price)} USDT for ${plan.name} from your Altana wallet.\n${link}`);
+  if (plan.payout.toLowerCase() !== rec.wallet.toLowerCase())
+    await notify(plan.payout, `💰 ${plan.name}: received ${formatUsdt(plan.price)} USDT from ${rec.wallet.slice(0, 8)}…\n${link}`);
+  console.log(`[charge] sub ${rec.id} period ${period} ok ${txHash}`);
 }
 
 /** Grace period: retry daily with one reminder a day, then pause the subscription. */
@@ -204,6 +260,7 @@ export async function runChargeBatch(opts: { budgetMs: number; perSubReserveMs?:
     if (rec) {
       const r = await chargeOne(rec, opts.nowMs);
       if (r.kind === "charged") charged++;
+      else if (r.kind === "failed") console.log(`[charge] sub ${id} failed ${r.code}: ${r.note}`);
     }
     processed++;
     lastId = id;

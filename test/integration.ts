@@ -85,6 +85,10 @@ const receipts = new Map<string, { subscribed: any[]; charged: any[] }>();
 let clock = Date.now(); // ms, the fake chain's "now"
 let payCalls = 0;
 let payError: string | null = null;
+/** How a sent charge behaves: "reverts" (mined, charges nothing), "lost" (lands, then the relay answer is lost), "late" (not mined yet). */
+let payMode: "ok" | "reverts" | "lost" | "late" = "ok";
+let receiptReadFails = false;
+const lateCharges: (() => void)[] = [];
 const tx = () => ("0x" + [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, "0")).join("")) as Hex;
 
 const chainLogs: ({ block: number } & import("../src/lib/chain.js").BillingLog)[] = [];
@@ -113,7 +117,12 @@ setChain({
     if (grantReadFails) throw new Error("RPC down");
     return grants.get(h) === `${w.toLowerCase()}|${k.toLowerCase()}`;
   },
-  async billingEvents(h) { const r = receipts.get(h); if (!r) throw new ChainError("tx_failed", "no receipt"); return r; },
+  async billingEvents(h) {
+    if (receiptReadFails) throw new Error("timed out waiting for the receipt");
+    const r = receipts.get(h);
+    if (!r) throw new ChainError("tx_failed", "no receipt");
+    return r;
+  },
   async pay(_session, id) {
     payCalls++;
     await new Promise((r) => setTimeout(r, 30)); // let parallel runs overlap
@@ -124,10 +133,16 @@ setChain({
     if (!granted.has(`${s.subscriber.toLowerCase()}|${s.keyHash.toLowerCase()}`)) throw new ChainError("call_not_permitted", "revoked");
     if (cur <= s.lastPaid) throw new ChainError("AlreadyPaid", "AlreadyPaid");
     if (cur > s.lastPeriod) throw new ChainError("SubscriptionEnded", "SubscriptionEnded");
-    const f = funds.get(s.subscriber.toLowerCase())!;
-    f.balance -= p.price; f.allowance -= p.price; s.lastPaid = cur;
     const h = tx();
-    receipts.set(h, { subscribed: [], charged: [{ subId: id, planId: p.id, subscriber: s.subscriber, period: cur, amount: p.price }] });
+    if (payMode === "reverts") return h; // mined, reverted: no receipt events, nothing paid
+    const land = () => {
+      const f = funds.get(s.subscriber.toLowerCase())!;
+      f.balance -= p.price; f.allowance -= p.price; s.lastPaid = cur;
+      receipts.set(h, { subscribed: [], charged: [{ subId: id, planId: p.id, subscriber: s.subscriber, period: cur, amount: p.price }] });
+    };
+    if (payMode === "late") { lateCharges.push(land); return h; }
+    land();
+    if (payMode === "lost") throw new ChainError("network", "fetch failed");
     return h;
   },
 });
@@ -258,6 +273,68 @@ payError = "AlreadyPaid"; // ...but the send finds it paid
 const ap = await chargeOne((await store.getSub(d.subId))!, td);
 payError = null;
 check("charge: AlreadyPaid from contract -> skipped, status stays active", ap.kind === "skipped" && (await store.getSub(d.subId))!.status === "active", ap);
+
+// a sent charge is only "paid" once the chain says so
+{
+  const paidMsgs = (w: string) => telegramSent.filter((m) => m.text.startsWith("💳 Paid") && m.text.includes("Alpha Weekly")).length;
+  const e = onchainSubscribe(1, 6);
+  await register(e);
+  await store.bindChat(e.wallet, "9090");
+  let t = nextPeriodMs(plan1, clock);
+  clock = t;
+  const cur = () => periodIndex(Period.Week, Math.floor(clock / 1000));
+
+  // reverted on chain: not paid, grace, no "Paid" message, the period is free to retry
+  payMode = "reverts";
+  let before = paidMsgs(e.wallet), logs = (await store.chargesOfSub(e.subId)).length;
+  const rv = await chargeOne((await store.getSub(e.subId))!, t);
+  payMode = "ok";
+  const sv = (await store.getSub(e.subId))!;
+  check("confirm: a reverted charge is a failure, not a payment",
+    rv.kind === "failed" && rv.code === "tx_failed" && sv.status === "grace" && paidMsgs(e.wallet) === before &&
+    (await store.chargesOfSub(e.subId)).length === logs && !(await store.getClaim(e.subId, cur())), [rv, sv.status]);
+  const retry = await chargeOne(sv, t + 86_400_000);
+  check("confirm: the next day's run charges it", retry.kind === "charged" && (await store.getSub(e.subId))!.status === "active", retry);
+
+  // receipt can't be read, but the chain shows the period paid: paid, logged once, one message
+  t = nextPeriodMs(plan1, t); clock = t;
+  receiptReadFails = true;
+  before = paidMsgs(e.wallet); logs = (await store.chargesOfSub(e.subId)).length;
+  const rr = await chargeOne((await store.getSub(e.subId))!, t);
+  receiptReadFails = false;
+  check("confirm: receipt unreadable but paid on chain -> charged, logged with the plan price",
+    rr.kind === "charged" && (await store.chargesOfSub(e.subId)).length === logs + 1 && (await store.chargesOfSub(e.subId))[0].amount === "250000" &&
+    paidMsgs(e.wallet) === before + 1 && (await store.getClaim(e.subId, cur()))?.state === "ok", rr);
+
+  // not mined yet and the receipt can't be read: the claim stays pending with the hash
+  t = nextPeriodMs(plan1, t); clock = t;
+  payMode = "late"; receiptReadFails = true;
+  before = paidMsgs(e.wallet); logs = (await store.chargesOfSub(e.subId)).length;
+  const pc0 = payCalls;
+  const un = await chargeOne((await store.getSub(e.subId))!, t);
+  payMode = "ok"; receiptReadFails = false;
+  const cl = await store.getClaim(e.subId, cur());
+  check("confirm: unconfirmed -> no message, no log, claim kept pending with the hash",
+    un.kind === "failed" && un.code === "unconfirmed" && cl?.state === "pending" && !!cl.txHash && paidMsgs(e.wallet) === before &&
+    (await store.chargesOfSub(e.subId)).length === logs && (await store.getSub(e.subId))!.status === "active", [un, cl]);
+  const again = await chargeOne((await store.getSub(e.subId))!, t + 60_000);
+  check("confirm: a run while it is still unconfirmed sends nothing", again.kind === "skipped" && payCalls === pc0 + 1, again);
+  lateCharges.splice(0).forEach((land) => land()); // it lands
+  const late = await chargeOne((await store.getSub(e.subId))!, t + 2 * 60_000);
+  check("confirm: once it lands, the next run settles it from the hash: logged once, one message",
+    late.kind === "skipped" && (await store.getClaim(e.subId, cur()))?.state === "ok" && (await store.getClaim(e.subId, cur()))?.txHash === cl?.txHash &&
+    (await store.chargesOfSub(e.subId)).length === logs + 1 && paidMsgs(e.wallet) === before + 1 && payCalls === pc0 + 1, late);
+
+  // the relay's answer is lost after the charge landed: settled, no grace, no warning
+  t = nextPeriodMs(plan1, t); clock = t;
+  payMode = "lost";
+  const warn = telegramSent.filter((m) => m.text.startsWith("⚠️")).length;
+  const lo = await chargeOne((await store.getSub(e.subId))!, t);
+  payMode = "ok";
+  check("confirm: relay answer lost but paid on chain -> settled, status active, no warning",
+    lo.kind === "skipped" && (await store.getSub(e.subId))!.status === "active" && (await store.getClaim(e.subId, cur()))?.state === "ok" &&
+    telegramSent.filter((m) => m.text.startsWith("⚠️")).length === warn, lo);
+}
 
 // ---------- the transaction that granted the key ----------
 {
