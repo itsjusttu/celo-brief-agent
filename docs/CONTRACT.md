@@ -94,7 +94,7 @@ period starts.
 | `RecurraBilling.invariant.t.sol` | handler with interleaved subscribe / pay (right and wrong keys) / cancel / revoke / pause / time; invariants: ≤ `price × periods` per subscription, ≤ 1 charge per period, only the recorded usable key charges, nothing after cancel or on a paused plan, contract holds nothing, payouts receive exactly what was charged; a deterministic 3000-step campaign checks the mix really charges (≈100 successful charges) |
 | `RecurraBilling.fork.t.sol` (14) | Celo mainnet fork, real IthacaAccount via EIP-7702 and real USDT; the session signs `execute` itself: pays next week, same week twice reverts, **Altana cap blocks an over-cap pull** (`ExceededSpendLimit`), another session of the same wallet cannot pay, revoked / expired keys cannot pay, session cannot call `USDT.transfer`, ends after N, Sunday→Monday, month ends and leap day under a real Month cap, start-next-period, random schedules; calendar fuzz against the account's own `startOfSpendPeriod` |
 
-## 6. Known limitations
+## 6. Known limitations / planned fixes
 
 - **Token trust.** Tether can block an address (including RecurraBilling itself, which would stop
   every charge), destroy a blocked address's funds, or upgrade USDT (e.g. add a transfer fee,
@@ -127,8 +127,10 @@ of them lets anyone take a subscriber's funds, so v2 stays deployed:
 - **The schedule is fixed when `subscribe` is mined.** `first` and `last` come from
   `block.timestamp`, while the checkout sets the key's expiry earlier, from the browser clock, with
   one day of slack. A `subscribe` mined in a later period (for example a retry that reuses a saved
-  key) leaves its last periods with no key that can pay them. Planned app fix: grant a new key when
-  the period has changed since the grant.
+  key) leaves its last periods with no key that can pay them. **Planned fix, after 2026-12-07:** the
+  app sizes the key for the period `subscribe` would record if mined within 15 minutes, and replaces a
+  saved key that no longer covers it. It is written and tested (branch `fee-cap-after-dec7`) and goes
+  live after the 2026-12-07 charges, together with the fee cap below.
 - **`subscribe` does not check `keyHash`.** Any non-zero value is accepted. The app makes a new key
   for every subscription; another client could bind two subscriptions to one key (its cap then lets
   only one of them be charged per period) or to a key the wallet does not hold (never renews).
@@ -144,10 +146,13 @@ of them lets anyone take a subscriber's funds, so v2 stays deployed:
 - **`periodStart` range.** It is correct from January 1970 on. Month indexes below 23640 revert and
   week 0 returns 0 instead of 1969-12-29. Only views use it; `pay` and `subscribe` use
   `periodIndex`.
-- **Fee cap (app side).** The app grants each session a relay fee cap of 1 CELO per day for the
-  key's whole life, more than one charge per period needs. Whoever holds the key (Recurra's server)
-  could make the wallet spend more CELO on relay fees than its charges need. Planned app fix: a
-  smaller fee cap, per billing period, for new subscriptions.
+- **Fee cap (app side).** The app grants each session the SDK's relay fee cap of 1 CELO per day for
+  the key's whole life, more than one charge per period needs (one charge cost 0.096 CELO on
+  2026-11-30). Whoever holds the key (Recurra's server) could make the wallet spend more CELO on
+  relay fees than its charges need. **Planned fix, after 2026-12-07:** 0.5 CELO per billing period
+  for new subscriptions. It stays 1 CELO per day until then because that setting is the one proven
+  on mainnet, and a subscription made this week has its first charge by session key on 2026-12-07.
+  Existing keys keep their cap.
 - **Two checkouts at the same time.** The app sets the allowance to what it reads plus
   price × periods. Two sign-ups from one wallet that both read before either lands leave less
   allowance than both need; the later charges then fail with "the approved amount is used up",
